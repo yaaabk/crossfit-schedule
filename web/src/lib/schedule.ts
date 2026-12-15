@@ -33,6 +33,16 @@ export interface ImportResult {
   warnings: string[];
 }
 
+/** One past import, as returned newest-first by `GET /api/admin/imports`. */
+export interface ImportRecord {
+  fileName: string;
+  importedAt: string;
+  firstDate: string;
+  lastDate: string;
+  dayCount: number;
+  lessonCount: number;
+}
+
 async function responseError(response: Response): Promise<Error> {
   let message = `Request failed (${response.status})`;
   try {
@@ -53,6 +63,16 @@ export async function fetchScheduleWeek(weekStart: string): Promise<ScheduleWeek
     throw await responseError(response);
   }
   return (await response.json()) as ScheduleWeek;
+}
+
+/** Fetch past imports from `GET /api/admin/imports`, newest first as sent by the server. */
+export async function fetchScheduleImports(): Promise<ImportRecord[]> {
+  const response = await fetch('/api/admin/imports');
+  if (!response.ok) {
+    throw await responseError(response);
+  }
+  const body = (await response.json()) as { imports: ImportRecord[] };
+  return body.imports;
 }
 
 /** Upload a schedule PDF to `POST /api/admin/import` and return the import summary. */
