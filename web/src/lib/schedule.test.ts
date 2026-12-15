@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { fetchScheduleWeek, uploadSchedulePdf } from '#lib/schedule';
+import { fetchScheduleImports, fetchScheduleWeek, uploadSchedulePdf } from '#lib/schedule';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +43,24 @@ it('uploadSchedulePdf posts the file to the import endpoint', async () => {
   const body = init.body as FormData;
   expect(body).toBeInstanceOf(FormData);
   expect((body.get('file') as File).name).toBe('Bull 202605.pdf');
+});
+
+it('fetchScheduleImports requests the imports endpoint and returns its imports', async () => {
+  const imports = [
+    {
+      fileName: 'Bull 202605.pdf',
+      importedAt: '2026-07-01T08:00:00.000Z',
+      firstDate: '2026-07-06',
+      lastDate: '2026-08-16',
+      dayCount: 42,
+      lessonCount: 129,
+    },
+  ];
+  const fetchMock = vi.fn(async () => jsonResponse({ imports }));
+  vi.stubGlobal('fetch', fetchMock);
+
+  await expect(fetchScheduleImports()).resolves.toEqual(imports);
+  expect(fetchMock).toHaveBeenCalledWith('/api/admin/imports');
 });
 
 it('throws the server error message when a request fails', async () => {
