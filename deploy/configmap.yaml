@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crossfit-schedule-config
+  namespace: yaaabk-eecce8bf
+  labels:
+    app.kubernetes.io/name: crossfit-schedule
+    yaaabk.io/project-id: 'eecce8bf-6c35-40de-a41c-b4ed010a8a32'
+data:
+  NODE_ENV: production
+  PORT: '3000'

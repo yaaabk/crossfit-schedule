@@ -1,0 +1,22 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crossfit-schedule
+  namespace: yaaabk-eecce8bf
+  labels:
+    app.kubernetes.io/name: crossfit-schedule
+    yaaabk.io/project-id: 'eecce8bf-6c35-40de-a41c-b4ed010a8a32'
+spec:
+  parentRefs:
+    - name: internal
+      namespace: kube-system
+  hostnames:
+    - crossfit-schedule.otohgunga.nl
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: crossfit-schedule
+          port: 80

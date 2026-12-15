@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: crossfit-schedule
+  namespace: yaaabk-eecce8bf
+  labels:
+    app.kubernetes.io/name: crossfit-schedule
+spec:
+  selector:
+    app.kubernetes.io/name: crossfit-schedule
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

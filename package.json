@@ -1,0 +1,25 @@
+{
+  "name": "crossfit-schedule",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '*' --parallel dev",
+    "build": "bun run --filter '@crossfit-schedule/web' build && bun run --filter '@crossfit-schedule/server' build",
+    "start": "bun run --filter '@crossfit-schedule/server' start",
+    "test": "bun run --filter '*' --if-present test:unit",
+    "typecheck": "bun run --filter '*' --if-present typecheck",
+    "lint": "prettier --check .",
+    "format": "prettier --write .",
+    "check": "bun run lint && bun run typecheck && bun run test && bun run build && bun run smoke",
+    "smoke": "bun scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.1",
+    "prettier-plugin-svelte": "^4.1.1"
+  }
+}
