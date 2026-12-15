@@ -11,6 +11,8 @@
 </script>
 
 <main class="flex min-h-dvh flex-col items-center justify-center gap-4 p-8 text-center">
-  <h1 data-testid="app-title" class="text-4xl font-bold tracking-tight sm:text-5xl">crossfit-schedule</h1>
+  <h1 data-testid="app-title" class="text-4xl font-bold tracking-tight sm:text-5xl">
+    crossfit-schedule
+  </h1>
   <p data-testid="greeting" class="max-w-prose text-lg text-neutral-500">{greeting}</p>
 </main>
