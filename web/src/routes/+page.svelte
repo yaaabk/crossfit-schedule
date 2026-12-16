@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import InstallPrompt from '#lib/InstallPrompt.svelte';
   import LessonModal from '#lib/LessonModal.svelte';
   import {
     fetchScheduleWeek,
@@ -295,6 +296,8 @@
       </p>
     </div>
   </header>
+
+  <InstallPrompt />
 
   <nav
     aria-label="Week navigation"
