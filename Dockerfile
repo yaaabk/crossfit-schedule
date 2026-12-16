@@ -29,5 +29,6 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server ./server
 COPY --from=build /app/web/build ./web/build
+COPY --from=build /app/docs/reference ./docs/reference
 EXPOSE 3000
 CMD ["bun", "server/src/index.ts"]
