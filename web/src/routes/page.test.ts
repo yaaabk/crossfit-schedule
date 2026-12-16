@@ -417,6 +417,62 @@ it('opens the modal from date and lesson URL parameters after the week loads', a
   expect(fetchedWeeks(fetchMock)).toContain('2026-07-06');
 });
 
+it('shows a centered fixed-size panel with a fixed header and a scrolling body', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const backdrop = screen.getByTestId('lesson-modal-backdrop');
+
+  expect(backdrop.className).toContain('items-center');
+  expect(backdrop.className).toContain('justify-center');
+  expect(dialog.className).toContain('h-[min(42rem,calc(100dvh-2rem))]');
+  expect(dialog.className).toContain('w-[min(42rem,calc(100vw-2rem))]');
+  expect(dialog.className).toContain('overflow-hidden');
+
+  const header = within(dialog).getByTestId('lesson-modal-header');
+  const body = within(dialog).getByTestId('lesson-modal-body');
+  expect(header.className).toContain('shrink-0');
+  expect(body.className).toContain('flex-1');
+  expect(body.className).toContain('overflow-y-auto');
+  expect(within(header).getByRole('heading', { name: 'CrossFit 101' })).toBeInTheDocument();
+  expect(within(header).queryByRole('heading', { name: 'MetCon' })).not.toBeInTheDocument();
+  expect(within(body).getByRole('heading', { name: 'MetCon' })).toBeInTheDocument();
+});
+
+it('keeps the same fixed panel size for a short and a long workout', async () => {
+  setUrl('/?week=2026-07-06');
+  const longLesson = makeLesson('Long Workout', {
+    metcon: Array.from({ length: 40 }, (_, index) => `Exercise ${index + 1}`),
+  });
+  stubWeekFetch((weekStart) => makeWeek(weekStart, { [weekStart]: [crossFit101, longLesson] }));
+
+  render(Page);
+
+  await fireEvent.click(await screen.findByRole('button', { name: 'CrossFit 101' }));
+  const shortDialog = await screen.findByRole('dialog', { name: 'CrossFit 101' });
+  const shortPanelClass = shortDialog.className;
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Long Workout' }));
+  await waitFor(() => {
+    expect(screen.getByRole('dialog', { name: 'Long Workout' })).toBeInTheDocument();
+  });
+  const longDialog = screen.getByRole('dialog', { name: 'Long Workout' });
+  expect(longDialog.className).toBe(shortPanelClass);
+  expect(within(longDialog).getByTestId('lesson-modal-body').className).toContain(
+    'overflow-y-auto',
+  );
+});
+
+it('keeps the modal open on a press inside the panel', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+
+  await fireEvent.click(body);
+  await fireEvent.click(dialog);
+
+  expect(screen.getByRole('dialog', { name: 'CrossFit 101' })).toBe(dialog);
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBe('CrossFit 101');
+  expect(document.body.style.overflow).toBe('hidden');
+});
+
 it('closes the modal with the close button, clears date and lesson, and restores focus', async () => {
   const { trigger, dialog } = await renderAndOpenLesson();
   expect(document.body.style.overflow).toBe('hidden');
@@ -449,11 +505,22 @@ it('closes the modal with Escape and restores focus to the lesson button', async
   expect(new URLSearchParams(window.location.search).get('lesson')).toBeNull();
 });
 
-it('closes the modal on a backdrop press and restores focus to the lesson button', async () => {
-  const { trigger, dialog } = await renderAndOpenLesson();
+it('locks page scroll while the lesson modal is open and restores it on close', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  expect(document.body.style.overflow).toBe('hidden');
 
-  await fireEvent.click(dialog);
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  await fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Close' }), {
+    key: 'Escape',
+  });
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(document.body.style.overflow).toBe('');
+});
+
+it('closes the modal on a backdrop press and restores focus to the lesson button', async () => {
+  const { trigger } = await renderAndOpenLesson();
 
   await fireEvent.click(screen.getByTestId('lesson-modal-backdrop'));
 
