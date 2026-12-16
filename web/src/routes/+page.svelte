@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import LessonModal from '#lib/LessonModal.svelte';
   import {
     fetchScheduleWeek,
     type ScheduleDay,
@@ -22,12 +23,6 @@
     'November',
     'December',
   ];
-  const SECTIONS = [
-    { key: 'warmingUp', title: 'Warming-up & Mobility' },
-    { key: 'strength', title: 'Strength' },
-    { key: 'metcon', title: 'MetCon' },
-  ] as const;
-
   const DAY_MS = 86_400_000;
   const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -120,11 +115,14 @@
     return { weekStart: currentWeekStart(), date: null, lesson: null };
   }
 
-  function syncUrl(updates: {
-    week?: string | null;
-    date?: string | null;
-    lesson?: string | null;
-  }) {
+  function syncUrl(
+    updates: {
+      week?: string | null;
+      date?: string | null;
+      lesson?: string | null;
+    },
+    options: { replace?: boolean } = {},
+  ) {
     const params = new URLSearchParams(window.location.search);
     if (updates.week !== undefined) {
       if (updates.week) params.set('week', updates.week);
@@ -142,7 +140,11 @@
     const url = query === '' ? window.location.pathname : `${window.location.pathname}?${query}`;
     const current = `${window.location.pathname}${window.location.search}`;
     if (url !== current) {
-      window.history.pushState(null, '', url);
+      if (options.replace) {
+        window.history.replaceState(null, '', url);
+      } else {
+        window.history.pushState(null, '', url);
+      }
     }
   }
 
@@ -158,6 +160,7 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   let requestSeq = 0;
+  let lessonOpener: HTMLElement | null = null;
 
   const selectedDay = $derived(week?.days.find((day) => day.date === selectedDate) ?? null);
   const selectedLesson = $derived(
@@ -209,7 +212,7 @@
     }
     if (loaded && seq === requestSeq) {
       await tick();
-      if (seq === requestSeq) scrollTodayIntoView();
+      if (seq === requestSeq && selectedLesson === null) scrollTodayIntoView();
     }
   }
 
@@ -221,19 +224,54 @@
     void loadWeek(start);
   }
 
-  function selectLesson(day: ScheduleDay, lesson: ScheduleLesson) {
+  function findLessonButton(date: string | null, lesson: string | null): HTMLElement | null {
+    if (date === null || lesson === null) return null;
+    for (const button of document.querySelectorAll<HTMLElement>('[data-lesson-trigger]')) {
+      if (button.dataset.date === date && button.dataset.lesson === lesson) {
+        return button;
+      }
+    }
+    return null;
+  }
+
+  function restoreLessonFocus(date: string | null, lesson: string | null) {
+    const opener = lessonOpener;
+    lessonOpener = null;
+    const target = opener !== null && opener.isConnected ? opener : findLessonButton(date, lesson);
+    target?.focus();
+  }
+
+  function selectLesson(day: ScheduleDay, lesson: ScheduleLesson, trigger: HTMLElement) {
+    lessonOpener = trigger;
     if (selectedDate === day.date && selectedLessonName === lesson.name) return;
     selectedDate = day.date;
     selectedLessonName = lesson.name;
     syncUrl({ week: mondayOfWeek(day.date), date: day.date, lesson: lesson.name });
   }
 
+  function closeLesson() {
+    const date = selectedDate;
+    const lesson = selectedLessonName;
+    selectedDate = null;
+    selectedLessonName = null;
+    syncUrl({ week: weekStart, date: null, lesson: null }, { replace: true });
+    restoreLessonFocus(date, lesson);
+  }
+
   function handlePopState() {
+    const previousDate = selectedDate;
+    const previousLesson = selectedLessonName;
+    const previousWeekStart = weekStart;
     const selection = readUrlSelection();
     weekStart = selection.weekStart;
     selectedDate = selection.date;
     selectedLessonName = selection.lesson;
-    void loadWeek(selection.weekStart);
+    if (selection.weekStart !== previousWeekStart || week === null) {
+      void loadWeek(selection.weekStart);
+    }
+    if (previousLesson !== null && selection.lesson === null) {
+      restoreLessonFocus(previousDate, previousLesson);
+    }
   }
 
   onMount(() => {
@@ -386,11 +424,16 @@
                     <button
                       type="button"
                       aria-pressed={selectedDate === day.date && selectedLessonName === lesson.name}
+                      aria-haspopup="dialog"
+                      data-lesson-trigger
+                      data-date={day.date}
+                      data-lesson={lesson.name}
                       class="min-h-11 w-full rounded-md border px-3 py-2 text-left text-sm font-bold uppercase tracking-wide transition-colors {selectedDate ===
                         day.date && selectedLessonName === lesson.name
                         ? 'border-charcoal bg-charcoal text-chalk'
                         : 'border-charcoal/25 bg-chalk text-charcoal hover:border-signal hover:bg-concrete'}"
-                      onclick={() => selectLesson(day, lesson)}
+                      onclick={(event) =>
+                        selectLesson(day, lesson, event.currentTarget as HTMLElement)}
                     >
                       {lesson.name}
                     </button>
@@ -403,33 +446,13 @@
       </div>
 
       {#if selectedLesson !== null && selectedDay !== null}
-        <section
-          data-testid="lesson-detail"
-          aria-live="polite"
-          class="rounded-xl border border-charcoal/10 border-t-4 border-t-signal bg-chalk p-4 shadow-sm sm:p-6"
-        >
-          <h2 class="text-2xl font-black uppercase tracking-tight">{selectedLesson.name}</h2>
-          <p class="mt-1 text-sm font-medium text-charcoal/70">
-            {weekdayName(selectedDay.date)} · {formatLongDate(selectedDay.date)}
-          </p>
-
-          <div class="mt-5 grid gap-5 md:grid-cols-3">
-            {#each SECTIONS as section (section.key)}
-              {#if selectedLesson.sections[section.key].length > 0}
-                <div>
-                  <h3 class="text-sm font-black uppercase tracking-wide text-charcoal/80">
-                    {section.title}
-                  </h3>
-                  <ul class="mt-2 list-disc space-y-1 pl-5">
-                    {#each selectedLesson.sections[section.key] as line, index (index)}
-                      <li>{line}</li>
-                    {/each}
-                  </ul>
-                </div>
-              {/if}
-            {/each}
-          </div>
-        </section>
+        <LessonModal
+          lesson={selectedLesson}
+          weekday={weekdayName(selectedDay.date)}
+          date={selectedDay.date}
+          dateLabel={formatLongDate(selectedDay.date)}
+          onClose={closeLesson}
+        />
       {/if}
     {/if}
   </div>

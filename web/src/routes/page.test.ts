@@ -337,61 +337,161 @@ it('shows an admin hint linking to /admin when the week has no schedule', async 
   expect(screen.getAllByText('No lessons')).toHaveLength(7);
 });
 
-it('selecting a lesson shows its three sections and hides empty sections', async () => {
-  setUrl('/?week=2026-07-06');
+async function renderAndOpenLesson(url = '/?week=2026-07-06') {
+  setUrl(url);
   stubWeekFetch();
-
   render(Page);
 
-  await fireEvent.click(await screen.findByRole('button', { name: 'CrossFit 101' }));
+  const trigger = await screen.findByRole('button', { name: 'CrossFit 101' });
+  await fireEvent.click(trigger);
 
-  const detail = await screen.findByTestId('lesson-detail');
-  expect(within(detail).getByRole('heading', { name: 'CrossFit 101' })).toBeInTheDocument();
+  const dialog = await screen.findByRole('dialog', { name: 'CrossFit 101' });
+  return { trigger, dialog };
+}
+
+it('opens a lesson in a modal with its sections and hides empty ones', async () => {
+  const { dialog } = await renderAndOpenLesson();
+
+  expect(dialog).toHaveAttribute('aria-modal', 'true');
+  const heading = within(dialog).getByRole('heading', { name: 'CrossFit 101' });
+  expect(dialog).toHaveAttribute('aria-labelledby', heading.id);
+  expect(dialog).toHaveTextContent('Monday');
+  expect(dialog).toHaveTextContent('6 July 2026');
   expect(
-    within(detail).getByRole('heading', { name: 'Warming-up & Mobility' }),
+    within(dialog).getByRole('heading', { name: 'Warming-up & Mobility' }),
   ).toBeInTheDocument();
-  expect(within(detail).getByRole('heading', { name: 'Strength' })).toBeInTheDocument();
-  expect(within(detail).getByRole('heading', { name: 'MetCon' })).toBeInTheDocument();
+  expect(within(dialog).getByRole('heading', { name: 'Strength' })).toBeInTheDocument();
+  expect(within(dialog).getByRole('heading', { name: 'MetCon' })).toBeInTheDocument();
   // Lesson names and lines are shown verbatim.
-  expect(detail).toHaveTextContent('Back squat 5x5');
-  expect(detail).toHaveTextContent('- 20 Cal Bike/ROw');
+  expect(dialog).toHaveTextContent('Back squat 5x5');
+  expect(dialog).toHaveTextContent('- 20 Cal Bike/ROw');
 
   const params = new URLSearchParams(window.location.search);
   expect(params.get('week')).toBe('2026-07-06');
   expect(params.get('date')).toBe('2026-07-06');
   expect(params.get('lesson')).toBe('CrossFit 101');
 
-  await fireEvent.click(screen.getByRole('button', { name: 'HyCross' }));
-
-  await waitFor(() => {
-    expect(within(detail).getByRole('heading', { name: 'HyCross' })).toBeInTheDocument();
-  });
-  expect(
-    within(detail).getByRole('heading', { name: 'Warming-up & Mobility' }),
-  ).toBeInTheDocument();
-  expect(within(detail).getByRole('heading', { name: 'MetCon' })).toBeInTheDocument();
-  expect(within(detail).queryByRole('heading', { name: 'Strength' })).not.toBeInTheDocument();
-  expect(new URLSearchParams(window.location.search).get('lesson')).toBe('HyCross');
+  expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+  expect(document.body.style.overflow).toBe('hidden');
 });
 
-it('restores the selected lesson from the URL and clears it on back navigation', async () => {
+it('updates the open modal when another lesson is picked and hides its empty section', async () => {
+  const { dialog } = await renderAndOpenLesson();
+
+  const hyCrossButton = screen.getByRole('button', { name: 'HyCross' });
+  await fireEvent.click(hyCrossButton);
+
+  await waitFor(() => {
+    expect(within(dialog).getByRole('heading', { name: 'HyCross' })).toBeInTheDocument();
+  });
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(
+    within(dialog).getByRole('heading', { name: 'Warming-up & Mobility' }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole('heading', { name: 'MetCon' })).toBeInTheDocument();
+  expect(within(dialog).queryByRole('heading', { name: 'Strength' })).not.toBeInTheDocument();
+  expect(dialog).toHaveTextContent('HyCross warm-up');
+  expect(dialog).toHaveTextContent('Sprint finisher');
+
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('week')).toBe('2026-07-06');
+  expect(params.get('date')).toBe('2026-07-06');
+  expect(params.get('lesson')).toBe('HyCross');
+
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(hyCrossButton).toHaveFocus();
+});
+
+it('opens the modal from date and lesson URL parameters after the week loads', async () => {
   setUrl(`/?date=2026-07-06&lesson=${encodeURIComponent('CrossFit 101')}`);
   const fetchMock = stubWeekFetch();
 
   render(Page);
 
-  const detail = await screen.findByTestId('lesson-detail');
-  expect(detail).toHaveTextContent('CrossFit 101');
-  expect(detail).toHaveTextContent('- 20 Cal Bike/ROw');
+  const dialog = await screen.findByRole('dialog', { name: 'CrossFit 101' });
+  expect(dialog).toHaveTextContent('CrossFit 101');
+  expect(dialog).toHaveTextContent('- 20 Cal Bike/ROw');
   expect(fetchedWeeks(fetchMock)).toContain('2026-07-06');
+});
+
+it('closes the modal with the close button, clears date and lesson, and restores focus', async () => {
+  const { trigger, dialog } = await renderAndOpenLesson();
+  expect(document.body.style.overflow).toBe('hidden');
+
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(trigger).toHaveFocus();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('week')).toBe('2026-07-06');
+  expect(params.get('date')).toBeNull();
+  expect(params.get('lesson')).toBeNull();
+  expect(document.body.style.overflow).toBe('');
+});
+
+it('closes the modal with Escape and restores focus to the lesson button', async () => {
+  const { trigger, dialog } = await renderAndOpenLesson();
+
+  await fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Close' }), {
+    key: 'Escape',
+  });
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(trigger).toHaveFocus();
+  expect(new URLSearchParams(window.location.search).get('date')).toBeNull();
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBeNull();
+});
+
+it('closes the modal on a backdrop press and restores focus to the lesson button', async () => {
+  const { trigger, dialog } = await renderAndOpenLesson();
+
+  await fireEvent.click(dialog);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  await fireEvent.click(screen.getByTestId('lesson-modal-backdrop'));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(trigger).toHaveFocus();
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBeNull();
+});
+
+it('closes the modal on browser Back and restores focus to the lesson button', async () => {
+  const { trigger } = await renderAndOpenLesson();
 
   // Simulate the back button returning to the plain week URL.
   window.history.pushState(null, '', '/?week=2026-07-06');
   window.dispatchEvent(new Event('popstate'));
 
   await waitFor(() => {
-    expect(screen.queryByTestId('lesson-detail')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+  expect(trigger).toHaveFocus();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('week')).toBe('2026-07-06');
+  expect(params.get('date')).toBeNull();
+  expect(params.get('lesson')).toBeNull();
+});
+
+it('keeps Tab focus inside the modal', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const close = within(dialog).getByRole('button', { name: 'Close' });
+  expect(close).toHaveFocus();
+
+  await fireEvent.keyDown(close, { key: 'Tab' });
+  expect(close).toHaveFocus();
+
+  await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  expect(close).toHaveFocus();
+  expect(dialog.contains(document.activeElement)).toBe(true);
 });
 
 it('shows an error state rather than a blank page when the week request fails', async () => {
