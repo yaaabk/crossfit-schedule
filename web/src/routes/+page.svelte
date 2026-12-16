@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     fetchScheduleWeek,
     type ScheduleDay,
@@ -72,11 +72,15 @@
     return formatDate(time - offset * DAY_MS);
   }
 
+  /** Today's local calendar date as a `YYYY-MM-DD` string. */
+  function currentLocalDate(): string {
+    const now = new Date();
+    return `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
   /** Monday of the current week, based on the local calendar date. */
   function currentWeekStart(): string {
-    const now = new Date();
-    const local = `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return mondayOfWeek(local);
+    return mondayOfWeek(currentLocalDate());
   }
 
   function weekdayName(date: string): string {
@@ -164,15 +168,36 @@
     `${formatLongDate(weekStart)} – ${formatLongDate(addDays(weekStart, 6))}`,
   );
 
+  function prefersReducedMotion(): boolean {
+    return (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+
+  function scrollTodayIntoView() {
+    const today = currentLocalDate();
+    const card = document.querySelector<HTMLElement>(
+      `[data-testid="calendar-day"][data-date="${today}"]`,
+    );
+    if (card === null || typeof card.scrollIntoView !== 'function') return;
+    card.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  }
+
   async function loadWeek(start: string) {
     const seq = ++requestSeq;
     loading = true;
     error = null;
+    let loaded = false;
     try {
       const data = await fetchScheduleWeek(start);
       if (seq !== requestSeq) return;
       week = data;
       weekStart = data.weekStart;
+      loaded = true;
     } catch (cause) {
       if (seq !== requestSeq) return;
       week = null;
@@ -181,6 +206,10 @@
       if (seq === requestSeq) {
         loading = false;
       }
+    }
+    if (loaded && seq === requestSeq) {
+      await tick();
+      if (seq === requestSeq) scrollTodayIntoView();
     }
   }
 
@@ -214,143 +243,194 @@
   });
 </script>
 
-<main class="mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-6 p-4 sm:p-8">
-  <header class="flex flex-col gap-4">
-    <div>
-      <h1 data-testid="app-title" class="text-3xl font-bold tracking-tight sm:text-4xl">
+<main class="min-h-dvh bg-concrete font-sans text-charcoal">
+  <header class="bg-charcoal text-chalk">
+    <div class="mx-auto flex w-full max-w-7xl flex-col gap-1 px-4 py-5 sm:px-8 sm:py-7">
+      <h1
+        data-testid="app-title"
+        class="text-2xl font-black uppercase leading-none tracking-tight sm:text-4xl"
+      >
         crossfit-schedule
       </h1>
-      <p class="mt-1 text-neutral-500">Weekly CrossFit calendar</p>
+      <p class="text-xs font-bold uppercase tracking-[0.18em] text-chalk/70 sm:text-sm">
+        Weekly CrossFit calendar
+      </p>
     </div>
+  </header>
 
-    <nav aria-label="Week navigation" class="flex flex-wrap items-center gap-2">
+  <nav
+    aria-label="Week navigation"
+    class="sticky top-0 z-30 border-b border-chalk/15 bg-charcoal text-chalk shadow-md"
+  >
+    <div class="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-2 px-3 py-2 sm:px-8">
       <button
         type="button"
-        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-100"
+        class="min-h-11 rounded-md border border-chalk/35 px-3 py-2 text-xs font-bold uppercase tracking-wide text-chalk hover:border-signal hover:text-signal sm:text-sm"
         onclick={() => goToWeek(addDays(weekStart, -7))}
       >
         Previous week
       </button>
       <button
         type="button"
-        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-100"
+        class="min-h-11 rounded-md border border-chalk/35 px-3 py-2 text-xs font-bold uppercase tracking-wide text-chalk hover:border-signal hover:text-signal sm:text-sm"
         onclick={() => goToWeek(currentWeekStart())}
       >
         Today
       </button>
       <button
         type="button"
-        class="rounded-lg border border-neutral-300 px-4 py-2 font-medium hover:bg-neutral-100"
+        class="min-h-11 rounded-md border border-chalk/35 px-3 py-2 text-xs font-bold uppercase tracking-wide text-chalk hover:border-signal hover:text-signal sm:text-sm"
         onclick={() => goToWeek(addDays(weekStart, 7))}
       >
         Next week
       </button>
-      <p data-testid="week-range" class="ml-1 font-medium text-neutral-700">{weekRangeLabel}</p>
-    </nav>
-  </header>
-
-  {#if error !== null}
-    <section
-      role="alert"
-      data-testid="week-error"
-      class="rounded-xl border border-red-300 bg-red-50 p-6 text-red-900"
-    >
-      <h2 class="text-xl font-semibold">Could not load this week</h2>
-      <p class="mt-2">
-        Failed to load the schedule for this week. Please try again.{error !== ''
-          ? ` ${error}`
-          : ''}
-      </p>
-      <button
-        type="button"
-        class="mt-4 rounded-lg border border-red-300 bg-white px-4 py-2 font-medium hover:bg-red-100"
-        onclick={() => loadWeek(weekStart)}
+      <p
+        data-testid="week-range"
+        class="w-full text-xs font-bold uppercase tracking-wide text-chalk/80 sm:ml-auto sm:w-auto sm:text-sm"
       >
-        Retry
-      </button>
-    </section>
-  {:else if loading && week === null}
-    <p data-testid="week-loading" class="text-neutral-500">Loading schedule…</p>
-  {:else if week !== null}
-    {#if isEmptyWeek}
-      <p data-testid="empty-week" class="rounded-xl bg-neutral-100 p-4 text-neutral-700">
-        No schedule has been uploaded for this week yet. Go to the
-        <a href="/admin" class="font-medium underline">admin page</a> to upload a schedule PDF.
+        {weekRangeLabel}
       </p>
-    {/if}
-
-    <div data-testid="calendar" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-7">
-      {#each week.days as day (day.date)}
-        <section
-          data-testid="calendar-day"
-          data-date={day.date}
-          aria-label={`${weekdayName(day.date)} ${formatLongDate(day.date)}`}
-          class="rounded-xl border border-neutral-200 bg-white p-4"
-        >
-          <h2 class="text-lg font-semibold">{weekdayName(day.date)}</h2>
-          <p class="text-sm text-neutral-500">
-            <time datetime={day.date}>{formatLongDate(day.date)}</time>
-          </p>
-
-          {#if day.note && day.note.length > 0}
-            <div class="mt-3">
-              {#each day.note as line, index (index)}
-                <p class="text-sm font-medium text-neutral-700">{line}</p>
-              {/each}
-            </div>
-          {/if}
-
-          {#if day.lessons.length === 0}
-            <p class="mt-3 text-sm text-neutral-500">No lessons</p>
-          {:else}
-            <ul class="mt-3 flex flex-col gap-2">
-              {#each day.lessons as lesson, index (`${day.date}-${index}`)}
-                <li>
-                  <button
-                    type="button"
-                    aria-pressed={selectedDate === day.date && selectedLessonName === lesson.name}
-                    class="w-full rounded-lg border px-3 py-2 text-left font-medium {selectedDate ===
-                      day.date && selectedLessonName === lesson.name
-                      ? 'border-neutral-900 bg-neutral-900 text-white'
-                      : 'border-neutral-300 hover:bg-neutral-100'}"
-                    onclick={() => selectLesson(day, lesson)}
-                  >
-                    {lesson.name}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
-      {/each}
     </div>
+  </nav>
 
-    {#if selectedLesson !== null && selectedDay !== null}
+  <div class="mx-auto flex w-full max-w-7xl flex-col gap-4 p-3 sm:gap-6 sm:p-8">
+    {#if error !== null}
       <section
-        data-testid="lesson-detail"
-        aria-live="polite"
-        class="rounded-xl border border-neutral-200 bg-white p-6"
+        role="alert"
+        data-testid="week-error"
+        class="rounded-xl border border-red-300 border-l-4 border-l-red-700 bg-chalk p-5 text-red-900 sm:p-6"
       >
-        <h2 class="text-2xl font-semibold">{selectedLesson.name}</h2>
-        <p class="mt-1 text-neutral-500">
-          {weekdayName(selectedDay.date)} · {formatLongDate(selectedDay.date)}
+        <h2 class="text-xl font-black uppercase tracking-tight">Could not load this week</h2>
+        <p class="mt-2">
+          Failed to load the schedule for this week. Please try again.{error !== ''
+            ? ` ${error}`
+            : ''}
         </p>
+        <button
+          type="button"
+          class="mt-4 min-h-11 rounded-md border border-red-300 bg-chalk px-4 py-2 font-bold uppercase tracking-wide text-red-900 hover:bg-red-50"
+          onclick={() => loadWeek(weekStart)}
+        >
+          Retry
+        </button>
+      </section>
+    {:else if loading && week === null}
+      <p
+        data-testid="week-loading"
+        class="p-2 text-sm font-bold uppercase tracking-wide text-charcoal/70"
+      >
+        Loading schedule…
+      </p>
+    {:else if week !== null}
+      {#if isEmptyWeek}
+        <p
+          data-testid="empty-week"
+          class="rounded-xl border border-charcoal/10 border-l-4 border-l-signal bg-chalk p-4 text-charcoal/80"
+        >
+          No schedule has been uploaded for this week yet. Go to the
+          <a
+            href="/admin"
+            class="font-bold text-charcoal underline decoration-signal decoration-2 underline-offset-2"
+          >
+            admin page
+          </a> to upload a schedule PDF.
+        </p>
+      {/if}
 
-        <div class="mt-6 grid gap-6 md:grid-cols-3">
-          {#each SECTIONS as section (section.key)}
-            {#if selectedLesson.sections[section.key].length > 0}
-              <div>
-                <h3 class="font-semibold">{section.title}</h3>
-                <ul class="mt-2 list-disc space-y-1 pl-5">
-                  {#each selectedLesson.sections[section.key] as line, index (index)}
-                    <li>{line}</li>
-                  {/each}
-                </ul>
+      <div
+        data-testid="calendar"
+        class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-7"
+      >
+        {#each week.days as day (day.date)}
+          {@const isToday = day.date === currentLocalDate()}
+          <section
+            data-testid="calendar-day"
+            data-date={day.date}
+            aria-label={`${weekdayName(day.date)} ${formatLongDate(day.date)}`}
+            aria-current={isToday ? 'date' : undefined}
+            class="calendar-day flex flex-col rounded-lg border bg-chalk p-3 shadow-sm sm:rounded-xl sm:p-4 {isToday
+              ? 'border-signal ring-2 ring-signal/50'
+              : 'border-charcoal/10'}"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <h2 class="text-sm font-black uppercase tracking-wide sm:text-base">
+                {weekdayName(day.date)}
+              </h2>
+              {#if isToday}
+                <span
+                  data-testid="today-marker"
+                  class="rounded bg-signal px-2 py-0.5 text-[0.7rem] font-black uppercase tracking-wide text-charcoal"
+                >
+                  Today
+                </span>
+              {/if}
+            </div>
+            <p class="mt-0.5 text-xs font-medium text-charcoal/70">
+              <time datetime={day.date}>{formatLongDate(day.date)}</time>
+            </p>
+
+            {#if day.note && day.note.length > 0}
+              <div class="mt-2">
+                {#each day.note as line, index (index)}
+                  <p class="text-sm font-medium text-charcoal/80">{line}</p>
+                {/each}
               </div>
             {/if}
-          {/each}
-        </div>
-      </section>
+
+            {#if day.lessons.length === 0}
+              <p class="mt-2 text-sm text-charcoal/70">No lessons</p>
+            {:else}
+              <ul class="mt-3 flex flex-col gap-2">
+                {#each day.lessons as lesson, index (`${day.date}-${index}`)}
+                  <li>
+                    <button
+                      type="button"
+                      aria-pressed={selectedDate === day.date && selectedLessonName === lesson.name}
+                      class="min-h-11 w-full rounded-md border px-3 py-2 text-left text-sm font-bold uppercase tracking-wide transition-colors {selectedDate ===
+                        day.date && selectedLessonName === lesson.name
+                        ? 'border-charcoal bg-charcoal text-chalk'
+                        : 'border-charcoal/25 bg-chalk text-charcoal hover:border-signal hover:bg-concrete'}"
+                      onclick={() => selectLesson(day, lesson)}
+                    >
+                      {lesson.name}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
+        {/each}
+      </div>
+
+      {#if selectedLesson !== null && selectedDay !== null}
+        <section
+          data-testid="lesson-detail"
+          aria-live="polite"
+          class="rounded-xl border border-charcoal/10 border-t-4 border-t-signal bg-chalk p-4 shadow-sm sm:p-6"
+        >
+          <h2 class="text-2xl font-black uppercase tracking-tight">{selectedLesson.name}</h2>
+          <p class="mt-1 text-sm font-medium text-charcoal/70">
+            {weekdayName(selectedDay.date)} · {formatLongDate(selectedDay.date)}
+          </p>
+
+          <div class="mt-5 grid gap-5 md:grid-cols-3">
+            {#each SECTIONS as section (section.key)}
+              {#if selectedLesson.sections[section.key].length > 0}
+                <div>
+                  <h3 class="text-sm font-black uppercase tracking-wide text-charcoal/80">
+                    {section.title}
+                  </h3>
+                  <ul class="mt-2 list-disc space-y-1 pl-5">
+                    {#each selectedLesson.sections[section.key] as line, index (index)}
+                      <li>{line}</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
+            {/each}
+          </div>
+        </section>
+      {/if}
     {/if}
-  {/if}
+  </div>
 </main>
