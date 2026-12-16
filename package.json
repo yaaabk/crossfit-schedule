@@ -16,7 +16,8 @@
     "lint": "prettier --check .",
     "format": "prettier --write .",
     "check": "bun run lint && bun run typecheck && bun run test && bun run build && bun run smoke",
-    "smoke": "bun scripts/smoke.ts"
+    "smoke": "bun scripts/smoke.ts",
+    "seed": "bun scripts/seed-schedules.ts"
   },
   "devDependencies": {
     "prettier": "^3.10.1",

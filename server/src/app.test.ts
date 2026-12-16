@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { app, createApp, MAX_IMPORT_BYTES } from './app';
 import type { ParsedSchedule } from './schedule-parser';
+import { seedReferenceSchedules } from './schedule-seed';
 import { ScheduleStore, type ScheduleWeek } from './schedule-store';
 
 const tempDirs: string[] = [];
@@ -373,4 +374,51 @@ describe('PDF import API', () => {
     expect(response.status).toBe(413);
     expect(store.getFullSchedule()).toEqual(before);
   }, 30_000);
+});
+
+describe('seeded schedule API', () => {
+  test('serves lessons from every seeded range, an empty gap week and four imports', async () => {
+    const store = new ScheduleStore(await tempDataDir());
+    const seed = await seedReferenceSchedules(store, {
+      now: new Date('2026-01-01T10:00:00.000Z'),
+    });
+    expect(seed.failures).toEqual([]);
+    expect(seed.imported).toHaveLength(4);
+    const api = createApp(store);
+
+    for (const weekStart of ['2026-02-23', '2026-05-25', '2026-07-06', '2026-09-28']) {
+      const response = await api.request(`/api/schedule/week?week=${weekStart}`);
+      expect(response.status).toBe(200);
+      const week = (await response.json()) as ScheduleWeek;
+      expect(week.weekStart).toBe(weekStart);
+      expect(week.days).toHaveLength(7);
+      expect(week.days.some((day) => day.lessons.length > 0)).toBe(true);
+    }
+
+    const gapResponse = await api.request('/api/schedule/week?week=2026-08-17');
+    expect(gapResponse.status).toBe(200);
+    const gapWeek = (await gapResponse.json()) as ScheduleWeek;
+    expect(gapWeek.weekStart).toBe('2026-08-17');
+    expect(gapWeek.days).toHaveLength(7);
+    for (const day of gapWeek.days) {
+      expect(day.lessons).toEqual([]);
+    }
+
+    const importsResponse = await api.request('/api/admin/imports');
+    expect(importsResponse.status).toBe(200);
+    const importsBody = (await importsResponse.json()) as {
+      imports: Array<{ fileName: string; importedAt: string }>;
+    };
+    expect(importsBody.imports.map((entry) => entry.fileName)).toEqual([
+      'Bull 202607.pdf',
+      'Bull 202605.pdf',
+      'Bull 202604.pdf',
+      'Bull 202602.pdf',
+    ]);
+    for (let index = 1; index < importsBody.imports.length; index++) {
+      expect(
+        importsBody.imports[index - 1].importedAt >= importsBody.imports[index].importedAt,
+      ).toBe(true);
+    }
+  }, 60_000);
 });
