@@ -209,6 +209,22 @@ it('closes on a backdrop press, stores the dismissal, and restores focus', async
   await fireEvent.click(dialog);
   expect(screen.getByTestId('install-prompt')).toBeInTheDocument();
 
+  await fireEvent.pointerDown(dialog, {
+    pointerId: 1,
+    pointerType: 'touch',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+  });
+  await fireEvent.pointerUp(dialog, {
+    pointerId: 1,
+    pointerType: 'touch',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+  });
+  expect(screen.getByTestId('install-prompt')).toBeInTheDocument();
+
   await fireEvent.click(screen.getByTestId('install-prompt-backdrop'));
 
   await waitFor(() => {

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { app, createApp, MAX_IMPORT_BYTES } from './app';
+import { app, cacheControlForPath, createApp, MAX_IMPORT_BYTES } from './app';
 import type { ParsedSchedule } from './schedule-parser';
 import { seedReferenceSchedules } from './schedule-seed';
 import { ScheduleStore, type ScheduleWeek } from './schedule-store';
@@ -90,6 +90,39 @@ function minimalPdf(text: string): Uint8Array {
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPosition}\n%%EOF\n`;
   return new TextEncoder().encode(pdf);
 }
+
+describe('cache headers', () => {
+  test('chooses the cache header for each response path', () => {
+    expect(cacheControlForPath('/health')).toBe('no-store');
+    expect(cacheControlForPath('/api')).toBe('no-store');
+    expect(cacheControlForPath('/api/hello')).toBe('no-store');
+    expect(cacheControlForPath('/api/schedule/week')).toBe('no-store');
+    expect(cacheControlForPath('/')).toBe('no-store');
+    expect(cacheControlForPath('/index.html')).toBe('no-store');
+    expect(cacheControlForPath('/_app/immutable/entry/app.abc123.js')).toBe(
+      'public, max-age=31536000, immutable',
+    );
+    expect(cacheControlForPath('/_app/immutable/assets/app.abc123.css')).toBe(
+      'public, max-age=31536000, immutable',
+    );
+    expect(cacheControlForPath('/manifest.webmanifest')).toBe('no-cache');
+    expect(cacheControlForPath('/favicon.svg')).toBe('no-cache');
+    expect(cacheControlForPath('/robots.txt')).toBe('no-cache');
+    expect(cacheControlForPath('/icons/icon-192.png')).toBe('no-cache');
+  });
+
+  test('sets no-store on health and API responses', async () => {
+    for (const path of [
+      '/health',
+      '/api/hello',
+      '/api/does-not-exist',
+      '/api/schedule/week?week=2026-07-06',
+    ]) {
+      const response = await app.request(path);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  });
+});
 
 describe('crossfit-schedule API', () => {
   test('reports health', async () => {

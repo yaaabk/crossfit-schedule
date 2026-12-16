@@ -423,8 +423,9 @@ it('shows a centered fixed-size panel with a fixed header and a scrolling body',
 
   expect(backdrop.className).toContain('items-center');
   expect(backdrop.className).toContain('justify-center');
-  expect(dialog.className).toContain('h-[min(42rem,calc(100dvh-2rem))]');
-  expect(dialog.className).toContain('w-[min(42rem,calc(100vw-2rem))]');
+  expect(backdrop.className).toContain('p-1');
+  expect(dialog.className).toContain('h-[calc(100dvh-0.5rem)]');
+  expect(dialog.className).toContain('w-[min(48rem,calc(100vw-0.5rem))]');
   expect(dialog.className).toContain('overflow-hidden');
 
   const header = within(dialog).getByTestId('lesson-modal-header');
@@ -461,16 +462,127 @@ it('keeps the same fixed panel size for a short and a long workout', async () =>
   );
 });
 
-it('keeps the modal open on a press inside the panel', async () => {
-  const { dialog } = await renderAndOpenLesson();
+it('closes the modal on a plain click inside the panel and restores focus', async () => {
+  const { trigger, dialog } = await renderAndOpenLesson();
   const body = within(dialog).getByTestId('lesson-modal-body');
 
   await fireEvent.click(body);
-  await fireEvent.click(dialog);
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(trigger).toHaveFocus();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('date')).toBeNull();
+  expect(params.get('lesson')).toBeNull();
+  expect(document.body.style.overflow).toBe('');
+});
+
+it('closes the modal on a tap inside the panel with at most 8px of movement', async () => {
+  const { trigger, dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+
+  await fireEvent.pointerDown(body, {
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+  });
+  await fireEvent.pointerMove(body, { pointerId: 1, clientX: 108, clientY: 100 });
+  await fireEvent.pointerUp(body, { pointerId: 1, clientX: 108, clientY: 100 });
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(trigger).toHaveFocus();
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBeNull();
+  expect(document.body.style.overflow).toBe('');
+});
+
+it('keeps the modal open and the body scrollable after a pointer drag over 8px', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+
+  await fireEvent.pointerDown(body, {
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+  });
+  await fireEvent.pointerMove(body, { pointerId: 1, clientX: 120, clientY: 100 });
+  await fireEvent.pointerUp(body, { pointerId: 1, clientX: 120, clientY: 100 });
+  await fireEvent.click(body);
 
   expect(screen.getByRole('dialog', { name: 'CrossFit 101' })).toBe(dialog);
   expect(new URLSearchParams(window.location.search).get('lesson')).toBe('CrossFit 101');
   expect(document.body.style.overflow).toBe('hidden');
+  expect(body.className).toContain('overflow-y-auto');
+});
+
+it('keeps the modal open after a touch drag inside the panel', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+
+  await fireEvent.touchStart(body, {
+    touches: [{ identifier: 1, clientX: 100, clientY: 100 }],
+    changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }],
+  });
+  await fireEvent.touchMove(body, {
+    touches: [{ identifier: 1, clientX: 130, clientY: 100 }],
+    changedTouches: [{ identifier: 1, clientX: 130, clientY: 100 }],
+  });
+  await fireEvent.touchEnd(body, {
+    touches: [],
+    changedTouches: [{ identifier: 1, clientX: 130, clientY: 100 }],
+  });
+
+  expect(screen.getByRole('dialog', { name: 'CrossFit 101' })).toBe(dialog);
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBe('CrossFit 101');
+});
+
+it('keeps the modal open when the panel scrolls during a press', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+
+  await fireEvent.pointerDown(body, {
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+  });
+  await fireEvent.scroll(body);
+  await fireEvent.pointerUp(body, { pointerId: 1, clientX: 100, clientY: 100 });
+
+  expect(screen.getByRole('dialog', { name: 'CrossFit 101' })).toBe(dialog);
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBe('CrossFit 101');
+  expect(document.body.style.overflow).toBe('hidden');
+});
+
+it('keeps the modal open on a scrollbar press inside the panel', async () => {
+  const { dialog } = await renderAndOpenLesson();
+  const body = within(dialog).getByTestId('lesson-modal-body');
+  Object.defineProperties(body, {
+    offsetWidth: { configurable: true, value: 200 },
+    clientWidth: { configurable: true, value: 185 },
+  });
+  body.getBoundingClientRect = () =>
+    ({ left: 0, right: 200, top: 0, bottom: 400, width: 200, height: 400 }) as DOMRect;
+
+  await fireEvent.pointerDown(body, {
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    clientX: 190,
+    clientY: 100,
+  });
+  await fireEvent.pointerUp(body, { pointerId: 1, clientX: 190, clientY: 100 });
+  await fireEvent.click(body);
+
+  expect(screen.getByRole('dialog', { name: 'CrossFit 101' })).toBe(dialog);
+  expect(new URLSearchParams(window.location.search).get('lesson')).toBe('CrossFit 101');
 });
 
 it('closes the modal with the close button, clears date and lesson, and restores focus', async () => {

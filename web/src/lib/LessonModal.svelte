@@ -21,7 +21,7 @@
   const titleId = 'lesson-modal-title';
 </script>
 
-<Modal labelId={titleId} testId="lesson-modal" size="fixed" {onClose}>
+<Modal labelId={titleId} testId="lesson-modal" size="fixed" closeOnPanelPress {onClose}>
   <header
     data-testid="lesson-modal-header"
     class="flex shrink-0 items-start justify-between gap-4 border-b border-charcoal/10 p-5 sm:p-6"

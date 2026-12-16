@@ -94,6 +94,36 @@ async function startServer(dataDir: string) {
   };
 }
 
+function expectCacheControl(path: string, response: Response, expected: string): void {
+  const actual = response.headers.get('cache-control');
+  if (actual !== expected) {
+    throw new Error(`${path} returned Cache-Control ${actual ?? '(none)'}, expected ${expected}`);
+  }
+}
+
+async function checkHashedAssets(baseUrl: string, html: string): Promise<void> {
+  const assets = new Set<string>();
+  for (const match of html.matchAll(
+    /(?:href|src)=["'](\/_app\/immutable\/[^"']+\.(?:css|js))["']/gi,
+  )) {
+    assets.add(match[1]);
+  }
+  const urls = [...assets];
+  if (!urls.some((url) => url.endsWith('.css'))) {
+    throw new Error('/ does not reference a hashed CSS file under /_app/immutable/');
+  }
+  if (!urls.some((url) => url.endsWith('.js'))) {
+    throw new Error('/ does not reference a hashed JavaScript file under /_app/immutable/');
+  }
+  for (const url of urls) {
+    const response = await fetch(`${baseUrl}${url}`);
+    if (!response.ok) {
+      throw new Error(`${url} returned HTTP ${response.status}`);
+    }
+    expectCacheControl(url, response, 'public, max-age=31536000, immutable');
+  }
+}
+
 function hasLink(html: string, rel: string, href: string): boolean {
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
     const relValue = /\brel=["']([^"']+)["']/i.exec(tag)?.[1] ?? '';
@@ -122,6 +152,7 @@ async function checkInstallAssets(baseUrl: string, html: string): Promise<void> 
   if (!manifestResponse.ok) {
     throw new Error(`/manifest.webmanifest returned HTTP ${manifestResponse.status}`);
   }
+  expectCacheControl('/manifest.webmanifest', manifestResponse, 'no-cache');
   const manifestType = manifestResponse.headers.get('content-type') ?? '';
   if (!manifestType.includes('application/manifest+json')) {
     throw new Error(
@@ -181,6 +212,7 @@ async function checkInstallAssets(baseUrl: string, html: string): Promise<void> 
     if (!response.ok) {
       throw new Error(`${path} returned HTTP ${response.status}`);
     }
+    expectCacheControl(path, response, 'no-cache');
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.startsWith('image/png')) {
       throw new Error(
@@ -217,6 +249,13 @@ async function checkInstallAssets(baseUrl: string, html: string): Promise<void> 
   if (!hasLink(html, 'icon', '/favicon.svg')) {
     throw new Error('/ does not link the favicon');
   }
+  for (const path of ['/favicon.svg', '/robots.txt']) {
+    const response = await fetch(`${baseUrl}${path}`);
+    if (!response.ok) {
+      throw new Error(`${path} returned HTTP ${response.status}`);
+    }
+    expectCacheControl(path, response, 'no-cache');
+  }
   if (!/<meta\b[^>]*\bname=["']theme-color["'][^>]*\bcontent=["']#1f2328["']/i.test(html)) {
     throw new Error('/ does not set the theme colour');
   }
@@ -224,6 +263,7 @@ async function checkInstallAssets(baseUrl: string, html: string): Promise<void> 
 
 async function checkBasics(baseUrl: string, child: { exitCode: number | null }): Promise<void> {
   const health = await waitForHealth(baseUrl, () => child.exitCode);
+  expectCacheControl('/health', health, 'no-store');
   const healthBody = (await health.json()) as { status?: unknown };
   if (healthBody.status !== 'ok') {
     throw new Error(`/health returned ${JSON.stringify(healthBody)}, expected {"status":"ok"}`);
@@ -233,6 +273,7 @@ async function checkBasics(baseUrl: string, child: { exitCode: number | null }):
   if (!hello.ok) {
     throw new Error(`/api/hello returned HTTP ${hello.status}`);
   }
+  expectCacheControl('/api/hello', hello, 'no-store');
   const helloBody = (await hello.json()) as { message?: unknown };
   if (typeof helloBody.message !== 'string' || helloBody.message.trim() === '') {
     throw new Error(`/api/hello returned ${JSON.stringify(helloBody)}, expected a message`);
@@ -242,6 +283,7 @@ async function checkBasics(baseUrl: string, child: { exitCode: number | null }):
   if (!page.ok) {
     throw new Error(`/ returned HTTP ${page.status}; run \`bun run build\` so web/build exists`);
   }
+  expectCacheControl('/', page, 'no-store');
   const contentType = page.headers.get('content-type') ?? '';
   if (!contentType.includes('text/html')) {
     throw new Error(`/ returned content-type ${contentType || '(none)'}, expected text/html`);
@@ -250,7 +292,19 @@ async function checkBasics(baseUrl: string, child: { exitCode: number | null }):
   if (!html.toLowerCase().includes('<!doctype html')) {
     throw new Error('/ did not return the SPA shell');
   }
+
+  const admin = await fetch(`${baseUrl}/admin`);
+  if (!admin.ok) {
+    throw new Error(`/admin returned HTTP ${admin.status}`);
+  }
+  expectCacheControl('/admin', admin, 'no-store');
+  const adminType = admin.headers.get('content-type') ?? '';
+  if (!adminType.includes('text/html')) {
+    throw new Error(`/admin returned content-type ${adminType || '(none)'}, expected text/html`);
+  }
+
   await checkInstallAssets(baseUrl, html);
+  await checkHashedAssets(baseUrl, html);
 }
 
 async function checkSeededData(baseUrl: string, phase: string): Promise<void> {
@@ -313,7 +367,7 @@ async function main(): Promise<void> {
     }
 
     console.log(
-      `smoke: /health, /api/hello, /, install assets, seeded week with a joined line and four imports answered before and after restart on ${first.baseUrl}`,
+      `smoke: /health, /api/hello, /, /admin, cache headers, install assets, hashed assets, seeded week with a joined line and four imports answered before and after restart on ${first.baseUrl}`,
     );
   } catch (error) {
     failure = error;
