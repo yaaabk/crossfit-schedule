@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Modal from '#lib/Modal.svelte';
 
   const DISMISSED_KEY = 'crossfit-schedule.install-dismissed';
+  const TITLE_ID = 'install-prompt-title';
 
   interface BeforeInstallPromptEvent extends Event {
     prompt: () => Promise<void>;
@@ -11,6 +13,7 @@
   let installEvent = $state<BeforeInstallPromptEvent | null>(null);
   let showPrompt = $state(false);
   let showIOSSteps = $state(false);
+  let returnFocusTo: HTMLElement | null = null;
 
   function isStandalone(): boolean {
     const displayMode =
@@ -35,9 +38,26 @@
     return /Macintosh/.test(userAgent) && navigator.maxTouchPoints > 1;
   }
 
+  function openPrompt() {
+    if (!showPrompt) {
+      const active = document.activeElement;
+      returnFocusTo = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+    showPrompt = true;
+  }
+
+  function restoreFocus() {
+    const target = returnFocusTo;
+    returnFocusTo = null;
+    if (target !== null && target.isConnected) {
+      target.focus();
+    }
+  }
+
   function hidePrompt() {
     showPrompt = false;
     installEvent = null;
+    restoreFocus();
   }
 
   function dismiss() {
@@ -45,7 +65,7 @@
     try {
       window.localStorage.setItem(DISMISSED_KEY, '1');
     } catch {
-      // Storage can be unavailable in private browsing; dismissing still hides the card.
+      // Storage can be unavailable in private browsing; dismissing still hides the prompt.
     }
   }
 
@@ -57,7 +77,7 @@
       await event.prompt();
       await event.userChoice;
     } finally {
-      showPrompt = false;
+      hidePrompt();
     }
   }
 
@@ -65,7 +85,7 @@
     if (isStandalone() || isDismissed()) return;
     event.preventDefault();
     installEvent = event as BeforeInstallPromptEvent;
-    showPrompt = true;
+    openPrompt();
   }
 
   function handleAppInstalled() {
@@ -76,7 +96,7 @@
     if (isStandalone() || isDismissed()) return;
     if (isAppleMobile()) {
       showIOSSteps = true;
-      showPrompt = true;
+      openPrompt();
     }
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
@@ -88,27 +108,19 @@
 </script>
 
 {#if showPrompt}
-  <section
-    data-testid="install-prompt"
-    aria-label="Add CrossFit Schedule to your Home Screen"
-    class="mx-auto w-full max-w-7xl px-3 pt-3 sm:px-8 sm:pt-4"
-  >
-    <div
-      class="flex flex-col gap-3 rounded-xl border border-charcoal/10 border-l-4 border-l-signal bg-chalk p-4 text-charcoal shadow-sm sm:flex-row sm:items-center sm:justify-between"
-    >
-      <div class="min-w-0">
-        <h2 class="text-sm font-black uppercase tracking-wide">Add to Home Screen</h2>
-        {#if showIOSSteps}
-          <p data-testid="install-ios-steps" class="mt-1 text-sm text-charcoal/80">
-            Tap Share, then Add to Home Screen.
-          </p>
-        {:else if installEvent !== null}
-          <p class="mt-1 text-sm text-charcoal/80">
-            Install CrossFit Schedule for quick access to the weekly workouts.
-          </p>
-        {/if}
-      </div>
-      <div class="flex shrink-0 items-center gap-2">
+  <Modal labelId={TITLE_ID} testId="install-prompt" size="content" onClose={dismiss}>
+    <div class="p-5 sm:p-6">
+      <h2 id={TITLE_ID} class="text-lg font-black uppercase tracking-wide">Add to Home Screen</h2>
+      {#if showIOSSteps}
+        <p data-testid="install-ios-steps" class="mt-2 text-sm text-charcoal/80">
+          Tap Share, then Add to Home Screen.
+        </p>
+      {:else if installEvent !== null}
+        <p class="mt-2 text-sm text-charcoal/80">
+          Install CrossFit Schedule for quick access to the weekly workouts.
+        </p>
+      {/if}
+      <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
         {#if installEvent !== null && !showIOSSteps}
           <button
             type="button"
@@ -130,5 +142,5 @@
         </button>
       </div>
     </div>
-  </section>
+  </Modal>
 {/if}
