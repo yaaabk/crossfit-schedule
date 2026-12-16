@@ -41,7 +41,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 interface StubOptions {
   imports?: ImportRecord[];
   /** Answer to the next upload; a stub can change it between uploads. */
-  upload?: () => Response;
+  upload?: () => Response | Promise<Response>;
 }
 
 function stubFetch({ imports = pastImports, upload }: StubOptions = {}) {
@@ -67,9 +67,16 @@ function importCalls(fetchMock: { mock: { calls: unknown[][] } }): unknown[][] {
   return fetchMock.mock.calls.filter((call) => String(call[0]) === '/api/admin/imports');
 }
 
+function getFileInput(): HTMLInputElement {
+  return screen.getByLabelText(/schedule pdf/i) as HTMLInputElement;
+}
+
+async function chooseFile(file: File) {
+  await fireEvent.change(getFileInput(), { target: { files: [file] } });
+}
+
 async function chooseAndUpload(file: File) {
-  const input = screen.getByLabelText(/schedule pdf/i);
-  await fireEvent.change(input, { target: { files: [file] } });
+  await chooseFile(file);
   await fireEvent.click(screen.getByRole('button', { name: /upload pdf/i }));
 }
 
@@ -85,6 +92,111 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   setUrl('/');
+});
+
+it('shows the PDF picker instructions and a keyboard-accessible file input', async () => {
+  stubFetch();
+
+  render(Page);
+
+  const input = getFileInput();
+  expect(input).toHaveAttribute('type', 'file');
+  expect(input).toHaveAttribute('name', 'file');
+  expect(input).toHaveAttribute('accept', 'application/pdf,.pdf');
+
+  const dropzone = screen.getByTestId('pdf-dropzone');
+  expect(dropzone).toHaveTextContent('Schedule PDF');
+  expect(dropzone).toHaveTextContent('PDF only · up to 25 MB');
+
+  await screen.findAllByTestId('import-entry');
+});
+
+it('shows the chosen file name and formatted size with replace and remove controls', async () => {
+  stubFetch();
+
+  render(Page);
+  await screen.findAllByTestId('import-entry');
+
+  await chooseFile(new File(['x'.repeat(1536)], 'Week 50.pdf', { type: 'application/pdf' }));
+
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('Week 50.pdf');
+  expect(screen.getByTestId('selected-file-size')).toHaveTextContent('1.5 KB');
+  expect(screen.getByRole('button', { name: /choose another file/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /remove file/i })).toBeInTheDocument();
+});
+
+it('handles a dropped file the same way as choosing one', async () => {
+  const fetchMock = stubFetch();
+
+  render(Page);
+  await screen.findAllByTestId('import-entry');
+
+  const dropzone = screen.getByTestId('pdf-dropzone');
+  const file = new File(['%PDF-1.4 fake'], 'Dropped schedule.pdf', {
+    type: 'application/pdf',
+  });
+  await fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('Dropped schedule.pdf');
+  expect(screen.getByTestId('selected-file-size')).toHaveTextContent('13 B');
+
+  await fireEvent.click(screen.getByRole('button', { name: /upload pdf/i }));
+  await screen.findByTestId('import-result');
+
+  const uploads = uploadCalls(fetchMock);
+  expect(uploads).toHaveLength(1);
+  const [, init] = uploads[0] as unknown as [string, RequestInit];
+  expect(((init.body as FormData).get('file') as File).name).toBe('Dropped schedule.pdf');
+});
+
+it('replaces a chosen file, removes it, and asks for a PDF when removed before submit', async () => {
+  const fetchMock = stubFetch();
+
+  render(Page);
+  await screen.findAllByTestId('import-entry');
+
+  const input = getFileInput();
+  await chooseFile(new File(['x'.repeat(100)], 'First.pdf', { type: 'application/pdf' }));
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('First.pdf');
+  expect(screen.getByTestId('selected-file-size')).toHaveTextContent('100 B');
+
+  const clickSpy = vi.spyOn(input, 'click').mockImplementation(() => {});
+  await fireEvent.click(screen.getByRole('button', { name: /choose another file/i }));
+  expect(clickSpy).toHaveBeenCalledTimes(1);
+
+  await chooseFile(new File(['x'.repeat(2048)], 'Second.pdf', { type: 'application/pdf' }));
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('Second.pdf');
+  expect(screen.getByTestId('selected-file-size')).toHaveTextContent('2 KB');
+
+  await fireEvent.click(screen.getByRole('button', { name: /remove file/i }));
+  expect(screen.queryByTestId('selected-pdf')).not.toBeInTheDocument();
+
+  await fireEvent.click(screen.getByRole('button', { name: /upload pdf/i }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Please choose a PDF file to upload.');
+  expect(uploadCalls(fetchMock)).toHaveLength(0);
+});
+
+it('disables the upload button while a request is running', async () => {
+  let resolveUpload!: (response: Response) => void;
+  const pendingUpload = new Promise<Response>((resolve) => {
+    resolveUpload = resolve;
+  });
+  stubFetch({ upload: () => pendingUpload });
+
+  render(Page);
+  await screen.findAllByTestId('import-entry');
+
+  await chooseFile(new File(['%PDF-1.4 fake'], 'Bull 202605.pdf', { type: 'application/pdf' }));
+  const button = screen.getByRole('button', { name: /upload pdf/i });
+  await fireEvent.click(button);
+
+  expect(button).toBeDisabled();
+
+  resolveUpload(jsonResponse(importResult));
+  await waitFor(() => {
+    expect(button).not.toBeDisabled();
+  });
+  await screen.findByTestId('import-result');
 });
 
 it('shows past imports newest first with file name, date range, day count and import time', async () => {
