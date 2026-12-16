@@ -13,6 +13,31 @@ const indexPath = join(webRoot, 'index.html');
 /** Maximum accepted upload size for `POST /api/admin/import`: 25 MB. */
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
+export const CACHE_CONTROL_NO_STORE = 'no-store';
+export const CACHE_CONTROL_IMMUTABLE = 'public, max-age=31536000, immutable';
+export const CACHE_CONTROL_NO_CACHE = 'no-cache';
+
+/**
+ * Cache policy for a request path. Hashed build assets are immutable; every
+ * other static file revalidates; HTML, health and API responses are never
+ * stored.
+ */
+export function cacheControlForPath(path: string): string {
+  if (
+    path === '/health' ||
+    path === '/api' ||
+    path.startsWith('/api/') ||
+    path === '/' ||
+    path === '/index.html'
+  ) {
+    return CACHE_CONTROL_NO_STORE;
+  }
+  if (path.startsWith('/_app/immutable/')) {
+    return CACHE_CONTROL_IMMUTABLE;
+  }
+  return CACHE_CONTROL_NO_CACHE;
+}
+
 function hasPdfHeader(bytes: Uint8Array): boolean {
   // "%PDF-" — checked on content, never on the file name or declared type.
   return (
@@ -43,6 +68,13 @@ function isFileValue(value: unknown): value is File {
  */
 export function createApp(store: ScheduleStore = new ScheduleStore()) {
   const app = new Hono();
+
+  app.use(async (c, next) => {
+    if (cacheControlForPath(c.req.path) === CACHE_CONTROL_NO_STORE) {
+      c.header('Cache-Control', CACHE_CONTROL_NO_STORE);
+    }
+    await next();
+  });
 
   app.use('/api/*', cors());
 
@@ -127,8 +159,17 @@ export function createApp(store: ScheduleStore = new ScheduleStore()) {
   // Serve the built SvelteKit single-page app, falling back to `index.html` so
   // client-side routes resolve. Unknown API routes must stay JSON 404s: without
   // the guard, the fallback would answer them with `index.html` and a 200.
-  app.use('*', serveStatic({ root: webRoot }));
+  app.use(
+    '*',
+    serveStatic({
+      root: webRoot,
+      onFound: (_path, c) => {
+        c.header('Cache-Control', cacheControlForPath(c.req.path));
+      },
+    }),
+  );
   app.get('*', async (c) => {
+    c.header('Cache-Control', CACHE_CONTROL_NO_STORE);
     const path = c.req.path;
     if (path === '/api' || path.startsWith('/api/')) {
       return c.json({ error: 'Not found' }, 404);
