@@ -1,5 +1,8 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
+/** Version of the parsed schedule line format written by this parser. */
+export const PARSER_VERSION = 2;
+
 /** The three workout sections of a lesson, as printed in the PDF columns. */
 export interface LessonSections {
   warmingUp: string[];
@@ -42,6 +45,12 @@ export interface ParseSchedulePdfOptions {
  * different page size still parses.
  */
 const COLUMN_BOUNDARIES = [0.23, 0.46, 0.7] as const;
+
+/** Left edge of each column as a share of page width, for indent comparisons. */
+const COLUMN_BASE_FRACTIONS = [0.091, 0.2986, 0.5065, 0.7142] as const;
+
+/** A vertical gap wider than this share of page height starts a new paragraph. */
+const PARAGRAPH_GAP_FRACTION = 0.029;
 
 const WEEKDAYS: Record<string, number> = {
   maandag: 1,
@@ -170,6 +179,91 @@ function joinItems(items: RawTextItem[], gapThreshold: number): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** Left x of the first visible glyph, ignoring PDF space glyphs. */
+function lineStartX(items: RawTextItem[]): number {
+  let start = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    if (item.str.trim() !== '') start = Math.min(start, item.x);
+  }
+  return Number.isFinite(start) ? start : (items[0]?.x ?? 0);
+}
+
+function isListMarker(text: string, shallow: boolean): boolean {
+  // Bullets always start a new line, even when nested deeper in a column.
+  if (/^[-–—•*·]/.test(text)) return true;
+  if (shallow && /^\+/.test(text)) return true;
+  if (/^\d+[.)]\s+\S/.test(text)) return true;
+  if (/^\d+[.)]$/.test(text)) return true;
+  if (/^[A-Za-z][.)]\s+\S/.test(text)) return true;
+  if (/^[A-Za-z][.)]$/.test(text) && shallow) return true;
+  return false;
+}
+
+function startsWithLabel(text: string): boolean {
+  return /^[A-Za-z][A-Za-z-]*:(?:\s|$)/.test(text);
+}
+
+function hasUnclosedParenthesis(text: string): boolean {
+  let depth = 0;
+  for (const character of text) {
+    if (character === '(') depth += 1;
+    else if (character === ')' && depth > 0) depth -= 1;
+  }
+  return depth > 0;
+}
+
+function isClockStart(text: string): boolean {
+  return /^\d{1,2}:\d{2}(?!\))/.test(text);
+}
+
+function isClockOrDurationStart(text: string): boolean {
+  if (isClockStart(text)) return true;
+  if (/^\d+\s*(?:min|sec|minutes?|seconds?)\b(?!\))/i.test(text)) return true;
+  if (/^\d+(?:-\d+)+(?!\))/.test(text)) return true;
+  return false;
+}
+
+/** Numbered, timed or timed-block starts that stay on their own line. */
+function isTimeOrQuantityStart(text: string): boolean {
+  if (isClockOrDurationStart(text)) return true;
+  if (/^\d+(?:[.,]\d+)?\s*(?:m|km)\b(?!\))/i.test(text)) return true;
+  if (/^\d+x\b(?!\))/i.test(text)) return true;
+  if (/^\d+\s+[A-Za-z]/.test(text)) return true;
+  return false;
+}
+
+function isHeadingText(text: string): boolean {
+  if (/:\s*$/.test(text) && !hasUnclosedParenthesis(text)) return true;
+  if (
+    /^(?:MetCon|For Time|Rem(?:ai|a)ning Time AMRAP|Coach FInisher|Coach Finisher|Technicall? Skill|Technicall? Drill|Hyrox Training|Building GGP|Same As)\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (isClockStart(text)) return true;
+  return false;
+}
+
+function endsSentence(text: string): boolean {
+  return /[.!?](?:["'”’)\]]+)?\s*$/.test(text);
+}
+
+function joinWrappedText(previousText: string, nextText: string): string {
+  if (/[-‐‑]$/.test(previousText)) return `${previousText}${nextText}`;
+  return `${previousText} ${nextText}`;
+}
+
+interface SectionLineState {
+  page: number;
+  y: number;
+  startX: number;
+  lastText: string;
+  heading: boolean;
+  target: string[];
+  targetIndex: number;
+}
+
 function yearFromFileName(fileName: string | undefined): number | null {
   if (!fileName) return null;
   const match = /(?:19|20)\d{2}/.exec(fileName);
@@ -228,6 +322,12 @@ export async function parseSchedulePdf(
     let currentDay: ParsedDay | null = null;
     let currentLesson: ParsedLesson | null = null;
     let previousDateTime: number | null = null;
+    const sectionStates: Array<SectionLineState | null> = [null, null, null, null];
+    const resetSectionStates = () => {
+      for (let index = 0; index < sectionStates.length; index++) {
+        sectionStates[index] = null;
+      }
+    };
 
     const startDay = (token: DutchDateToken) => {
       let time: number | null = null;
@@ -329,6 +429,7 @@ export async function parseSchedulePdf(
         if (dateToken) {
           currentDay = startDay(dateToken);
           currentLesson = null;
+          resetSectionStates();
           continue;
         }
         if (!currentDay) continue;
@@ -351,13 +452,65 @@ export async function parseSchedulePdf(
               sections: { warmingUp: [], strength: [], metcon: [] },
             };
             currentDay.lessons.push(currentLesson);
+            resetSectionStates();
           }
         }
 
         if (currentLesson) {
-          if (warmingUp) currentLesson.sections.warmingUp.push(warmingUp);
-          if (strength) currentLesson.sections.strength.push(strength);
-          if (metcon) currentLesson.sections.metcon.push(metcon);
+          const sectionColumns = [
+            { index: 1, key: 'warmingUp' as const, text: warmingUp },
+            { index: 2, key: 'strength' as const, text: strength },
+            { index: 3, key: 'metcon' as const, text: metcon },
+          ];
+          for (const { index, key, text } of sectionColumns) {
+            if (!text) continue;
+            const startX = lineStartX(byColumn[index]);
+            const baseX = COLUMN_BASE_FRACTIONS[index] * viewport.width;
+            const shallow = startX <= baseX + viewport.width * 0.03;
+            const state = sectionStates[index];
+            const closesParenthesis =
+              state !== null &&
+              /^\d+\)/.test(text) &&
+              hasUnclosedParenthesis(state.target[state.targetIndex]);
+            const listMarker = !closesParenthesis && isListMarker(text, shallow);
+            const heading = !listMarker && isHeadingText(text);
+            const timeOrQuantityStart = shallow && isTimeOrQuantityStart(text);
+            const startsNewLine =
+              listMarker || heading || startsWithLabel(text) || timeOrQuantityStart;
+            const y = Math.max(...byColumn[index].map((item) => item.y));
+
+            let joinedText: string | null = null;
+            if (state && !state.heading && !startsNewLine && !endsSentence(state.lastText)) {
+              const samePage = state.page === pageNumber;
+              const gapTooLarge =
+                samePage && state.y - y > viewport.height * PARAGRAPH_GAP_FRACTION;
+              const outdented = startX < state.startX - viewport.width * 0.004;
+              if (!gapTooLarge && !outdented) {
+                const previousText = state.target[state.targetIndex];
+                joinedText = joinWrappedText(previousText, text);
+                state.target[state.targetIndex] = joinedText;
+                state.page = pageNumber;
+                state.y = y;
+                state.startX = startX;
+                state.lastText = joinedText;
+                state.heading = heading;
+              }
+            }
+
+            if (joinedText === null) {
+              const target = currentLesson.sections[key];
+              target.push(text);
+              sectionStates[index] = {
+                page: pageNumber,
+                y,
+                startX,
+                lastText: text,
+                heading,
+                target,
+                targetIndex: target.length - 1,
+              };
+            }
+          }
         }
       }
     }

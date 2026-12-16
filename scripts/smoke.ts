@@ -266,6 +266,12 @@ async function checkSeededData(baseUrl: string, phase: string): Promise<void> {
       );
     }
   }
+  const joinedLine = '- 20 DB in Neck Alternating Lunges';
+  if (!weekBody.includes(joinedLine)) {
+    throw new Error(
+      `/api/schedule/week?week=2026-07-06 did not contain the joined wrapped line "${joinedLine}" ${phase}: ${weekBody}`,
+    );
+  }
 
   const imports = await fetch(`${baseUrl}/api/admin/imports`);
   if (!imports.ok) {
@@ -307,7 +313,7 @@ async function main(): Promise<void> {
     }
 
     console.log(
-      `smoke: /health, /api/hello, /, install assets, seeded week and four imports answered before and after restart on ${first.baseUrl}`,
+      `smoke: /health, /api/hello, /, install assets, seeded week with a joined line and four imports answered before and after restart on ${first.baseUrl}`,
     );
   } catch (error) {
     failure = error;

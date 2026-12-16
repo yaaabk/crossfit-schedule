@@ -1,7 +1,8 @@
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import type { ParsedDay } from './schedule-parser';
 import { seedReferenceSchedules } from './schedule-seed';
 import { ScheduleStore } from './schedule-store';
 
@@ -19,9 +20,26 @@ afterEach(async () => {
 
 const referenceDir = join(import.meta.dir, '..', '..', 'docs', 'reference');
 
+function parsedDay(date: string, names: string[]): ParsedDay {
+  return {
+    date,
+    weekday: 'Maandag',
+    note: [],
+    lessons: names.map((name) => ({
+      name,
+      sections: {
+        warmingUp: [`${name} warm-up`],
+        strength: [],
+        metcon: [],
+      },
+    })),
+  };
+}
+
 describe('reference schedule seed', () => {
-  test('imports the four unique PDFs, stores 175 days across the four ranges and skips the duplicate', async () => {
-    const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
+  test('imports the four unique PDFs, stores 175 days at parser version 2 and keeps import history', async () => {
+    const dataDir = await tempDir('crossfit-schedule-seed-');
+    const store = new ScheduleStore(dataDir);
     const now = new Date('2026-01-01T10:00:00.000Z');
 
     const result = await seedReferenceSchedules(store, { now });
@@ -66,6 +84,7 @@ describe('reference schedule seed', () => {
     ]);
 
     const schedule = store.getFullSchedule();
+    expect(schedule.parserVersion).toBe(2);
     expect(Object.keys(schedule.days)).toHaveLength(175);
     expect(store.getDays()).toHaveLength(175);
     expect(schedule.imports).toHaveLength(4);
@@ -73,78 +92,152 @@ describe('reference schedule seed', () => {
       expect(record.importedAt).toBe('2026-01-01T10:00:00.000Z');
       expect(schedule.imports).toContainEqual(record);
     }
+    expect(new ScheduleStore(dataDir).getParserVersion()).toBe(2);
   }, 60_000);
 
-  test('leaves a store with one day unchanged and adds no import record', async () => {
+  test('a second seed run with version 2 skips and changes nothing', async () => {
     const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
-    await store.mergeImport(
-      {
-        days: [
-          {
-            date: '2026-07-06',
-            weekday: 'Maandag',
-            note: [],
-            lessons: [
-              {
-                name: 'Stored',
-                sections: { warmingUp: ['warm'], strength: [], metcon: [] },
-              },
-            ],
-          },
-        ],
-        warnings: [],
-      },
-      'stored.pdf',
-      '2026-01-01T10:00:00.000Z',
-    );
+    await seedReferenceSchedules(store, { now: new Date('2026-01-01T10:00:00.000Z') });
     const before = store.getFullSchedule();
 
-    const result = await seedReferenceSchedules(store);
+    const result = await seedReferenceSchedules(store, {
+      now: new Date('2026-02-01T10:00:00.000Z'),
+    });
 
     expect(result).toEqual({ skipped: true, imported: [], duplicates: [], failures: [] });
     expect(store.getFullSchedule()).toEqual(before);
-    expect(store.getDays()).toHaveLength(1);
-    expect(store.listImports()).toHaveLength(1);
-  });
+    expect(store.getDays()).toHaveLength(175);
+    expect(store.listImports()).toHaveLength(4);
+  }, 60_000);
 
-  test('imports a valid PDF while reporting one broken PDF as a failure', async () => {
+  test('refreshes old-version reference days while keeping admin-covered days and adding no import record', async () => {
+    const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
+    const now = new Date('2026-01-01T10:00:00.000Z');
+    await store.mergeImport(
+      { days: [parsedDay('2026-07-06', ['Old reference'])], warnings: [] },
+      'Bull 202605.pdf',
+      now,
+    );
+    await store.mergeImport(
+      { days: [parsedDay('2026-07-15', ['Admin day'])], warnings: [] },
+      '202608.pdf',
+      now,
+    );
+    const importsBefore = store.getFullSchedule().imports;
+    expect(store.getParserVersion()).toBe(1);
+
+    const result = await seedReferenceSchedules(store, {
+      referenceDir,
+      now: new Date('2026-02-01T10:00:00.000Z'),
+    });
+
+    expect(result.skipped).toBe(false);
+    expect(result.imported).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(result.duplicates).toEqual([
+      { fileName: 'Bull202605.pdf', duplicateOf: 'Bull 202605.pdf' },
+    ]);
+
+    const schedule = store.getFullSchedule();
+    expect(schedule.parserVersion).toBe(2);
+    expect(store.getParserVersion()).toBe(2);
+    expect(schedule.imports).toEqual(importsBefore);
+    expect(Object.keys(schedule.days)).toHaveLength(175);
+    expect(store.getDay('2026-07-06')?.lessons.map((lesson) => lesson.name)).toEqual([
+      'CrossFit',
+      'CrossFit 101',
+      'Boxing Class',
+      'HyCross',
+    ]);
+    expect(store.getDay('2026-07-06')?.lessons[3].sections.metcon).toContain(
+      '- 20 DB in Neck Alternating Lunges',
+    );
+    expect(store.getDay('2026-07-15')?.lessons.map((lesson) => lesson.name)).toEqual(['Admin day']);
+  }, 60_000);
+
+  test('a broken reference PDF during refresh leaves stored days, imports and parser version unchanged', async () => {
+    const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
+    await store.mergeImport(
+      { days: [parsedDay('2026-07-06', ['Stored'])], warnings: [] },
+      'Bull 202605.pdf',
+      '2026-01-01T10:00:00.000Z',
+    );
+    const before = store.getFullSchedule();
+    expect(before.parserVersion).toBe(1);
+
+    const seedDir = await tempDir('crossfit-schedule-seed-ref-');
+    await copyFile(join(referenceDir, 'Bull 202605.pdf'), join(seedDir, 'Bull 202605.pdf'));
+    await writeFile(join(seedDir, 'Broken 202601.pdf'), '%PDF-1.4 not a real pdf', 'utf8');
+
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await seedReferenceSchedules(store, { referenceDir: seedDir });
+
+      expect(result.skipped).toBe(false);
+      expect(result.imported).toEqual([]);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].fileName).toBe('Broken 202601.pdf');
+      expect(result.failures[0].error.length).toBeGreaterThan(0);
+      expect(
+        errorSpy.mock.calls.some((call) => String(call[0]).includes('Broken 202601.pdf')),
+      ).toBe(true);
+      expect(store.getFullSchedule()).toEqual(before);
+      expect(store.getParserVersion()).toBe(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 60_000);
+
+  test('a fresh seed imports a valid PDF while reporting one broken PDF as a failure', async () => {
     const storeDataDir = await tempDir('crossfit-schedule-seed-');
     const seedDir = await tempDir('crossfit-schedule-seed-ref-');
     await copyFile(join(referenceDir, 'Bull 202605.pdf'), join(seedDir, 'Bull 202605.pdf'));
     await writeFile(join(seedDir, 'Broken 202601.pdf'), '%PDF-1.4 not a real pdf', 'utf8');
     const store = new ScheduleStore(storeDataDir);
 
-    const result = await seedReferenceSchedules(store, { referenceDir: seedDir });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await seedReferenceSchedules(store, { referenceDir: seedDir });
 
-    expect(result.skipped).toBe(false);
-    expect(result.imported).toHaveLength(1);
-    expect(result.imported[0]).toMatchObject({
-      fileName: 'Bull 202605.pdf',
-      firstDate: '2026-07-06',
-      lastDate: '2026-08-16',
-      dayCount: 42,
-    });
-    expect(result.duplicates).toEqual([]);
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0].fileName).toBe('Broken 202601.pdf');
-    expect(result.failures[0].error.length).toBeGreaterThan(0);
+      expect(result.skipped).toBe(false);
+      expect(result.imported).toHaveLength(1);
+      expect(result.imported[0]).toMatchObject({
+        fileName: 'Bull 202605.pdf',
+        firstDate: '2026-07-06',
+        lastDate: '2026-08-16',
+        dayCount: 42,
+      });
+      expect(result.duplicates).toEqual([]);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].fileName).toBe('Broken 202601.pdf');
+      expect(result.failures[0].error.length).toBeGreaterThan(0);
+      expect(errorSpy).toHaveBeenCalled();
 
-    const schedule = store.getFullSchedule();
-    expect(Object.keys(schedule.days)).toHaveLength(42);
-    expect(schedule.imports.map((record) => record.fileName)).toEqual(['Bull 202605.pdf']);
+      const schedule = store.getFullSchedule();
+      expect(schedule.parserVersion).toBe(2);
+      expect(Object.keys(schedule.days)).toHaveLength(42);
+      expect(schedule.imports.map((record) => record.fileName)).toEqual(['Bull 202605.pdf']);
+    } finally {
+      errorSpy.mockRestore();
+    }
   }, 60_000);
 
   test('reports a missing reference directory as a failure and writes no data', async () => {
     const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
     const missingDir = join(await tempDir('crossfit-schedule-seed-'), 'missing');
 
-    const result = await seedReferenceSchedules(store, { referenceDir: missingDir });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await seedReferenceSchedules(store, { referenceDir: missingDir });
 
-    expect(result.skipped).toBe(false);
-    expect(result.imported).toEqual([]);
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0].fileName).toBe(missingDir);
-    expect(store.getFullSchedule()).toEqual({ days: {}, imports: [] });
+      expect(result.skipped).toBe(false);
+      expect(result.imported).toEqual([]);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0].fileName).toBe(missingDir);
+      expect(store.getFullSchedule()).toEqual({ days: {}, imports: [], parserVersion: 1 });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   test('uses REFERENCE_DIR when no referenceDir option is given', async () => {
@@ -152,12 +245,14 @@ describe('reference schedule seed', () => {
     const missingDir = join(await tempDir('crossfit-schedule-seed-'), 'env-missing');
     const previous = process.env['REFERENCE_DIR'];
     process.env['REFERENCE_DIR'] = missingDir;
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const result = await seedReferenceSchedules(store);
 
       expect(result.failures).toHaveLength(1);
       expect(result.failures[0].fileName).toBe(missingDir);
     } finally {
+      errorSpy.mockRestore();
       if (previous === undefined) delete process.env['REFERENCE_DIR'];
       else process.env['REFERENCE_DIR'] = previous;
     }

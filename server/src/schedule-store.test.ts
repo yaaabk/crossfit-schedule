@@ -36,7 +36,8 @@ describe('schedule store', () => {
   test('starts empty for a missing schedule file and returns an empty week of seven days', async () => {
     const store = new ScheduleStore(await tempDataDir());
 
-    expect(store.getFullSchedule()).toEqual({ days: {}, imports: [] });
+    expect(store.getFullSchedule()).toEqual({ days: {}, imports: [], parserVersion: 1 });
+    expect(store.getParserVersion()).toBe(1);
     // A Wednesday resolves to the Monday of its week.
     expect(store.getWeek('2026-07-08')).toEqual({
       weekStart: '2026-07-06',
@@ -164,13 +165,65 @@ describe('schedule store', () => {
       const saved = JSON.parse(await readFile(join(dataDir, 'schedule.json'), 'utf8')) as {
         days: Record<string, unknown>;
         imports: unknown[];
+        parserVersion: number;
       };
       expect(Object.keys(saved.days)).toEqual(['2026-07-06', '2026-07-08']);
       expect(saved.imports).toHaveLength(1);
+      expect(saved.parserVersion).toBe(1);
+      expect(reloaded.getParserVersion()).toBe(1);
     } finally {
       if (previousDataDir === undefined) delete process.env['DATA_DIR'];
       else process.env['DATA_DIR'] = previousDataDir;
     }
+  });
+
+  test('loads a missing parserVersion as version 1 and atomically replaces selected days with a new version', async () => {
+    const dataDir = await tempDataDir();
+    const store = new ScheduleStore(dataDir);
+    await store.mergeImport(
+      {
+        days: [parsedDay('2026-07-06', ['Old'], ['Keep note'])],
+        warnings: [],
+      },
+      'reference.pdf',
+      '2026-01-01T10:00:00.000Z',
+    );
+    const filePath = join(dataDir, 'schedule.json');
+    const legacy = JSON.parse(await readFile(filePath, 'utf8')) as Record<string, unknown>;
+    delete legacy['parserVersion'];
+    await writeFile(filePath, `${JSON.stringify(legacy, null, 2)}\n`, 'utf8');
+
+    const loaded = new ScheduleStore(dataDir);
+    expect(loaded.getParserVersion()).toBe(1);
+    expect(loaded.getFullSchedule().parserVersion).toBe(1);
+
+    await loaded.replaceDays([parsedDay('2026-07-07', ['New'], ['Replacement note'])], 2);
+
+    expect(loaded.getParserVersion()).toBe(2);
+    expect(loaded.getFullSchedule().parserVersion).toBe(2);
+    expect(loaded.getFullSchedule().imports).toHaveLength(1);
+    expect(loaded.getDay('2026-07-06')).toEqual({
+      date: '2026-07-06',
+      note: ['Keep note'],
+      lessons: [lesson('Old')],
+    });
+    expect(loaded.getDay('2026-07-07')).toEqual({
+      date: '2026-07-07',
+      note: ['Replacement note'],
+      lessons: [lesson('New')],
+    });
+
+    const reloaded = new ScheduleStore(dataDir);
+    expect(reloaded.getFullSchedule()).toEqual(loaded.getFullSchedule());
+    const saved = JSON.parse(await readFile(filePath, 'utf8')) as {
+      days: Record<string, unknown>;
+      imports: unknown[];
+      parserVersion: number;
+    };
+    expect(Object.keys(saved.days)).toEqual(['2026-07-06', '2026-07-07']);
+    expect(saved.imports).toHaveLength(1);
+    expect(saved.parserVersion).toBe(2);
+    expect(await readdir(dataDir)).toEqual(['schedule.json']);
   });
 
   test('a corrupt schedule file logs an error and starts empty', async () => {
@@ -180,7 +233,7 @@ describe('schedule store', () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const store = new ScheduleStore(dataDir);
-      expect(store.getFullSchedule()).toEqual({ days: {}, imports: [] });
+      expect(store.getFullSchedule()).toEqual({ days: {}, imports: [], parserVersion: 1 });
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(String(errorSpy.mock.calls[0]?.[0])).toContain('schedule.json');
     } finally {

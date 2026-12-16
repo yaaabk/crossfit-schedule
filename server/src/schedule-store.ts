@@ -31,10 +31,11 @@ export interface ImportRecord {
   lessonCount: number;
 }
 
-/** The full persisted schedule: days keyed by `YYYY-MM-DD`, plus import history. */
+/** The full persisted schedule: days keyed by `YYYY-MM-DD`, import history and parser version. */
 export interface ScheduleData {
   days: Record<string, StoredDay>;
   imports: ImportRecord[];
+  parserVersion: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -188,6 +189,13 @@ function parseImportRecord(value: unknown): ImportRecord | null {
 function parseScheduleData(value: unknown): ScheduleData | null {
   if (!isRecord(value) || !isRecord(value['days'])) return null;
   if (value['imports'] !== undefined && !Array.isArray(value['imports'])) return null;
+  const rawParserVersion = value['parserVersion'];
+  if (
+    rawParserVersion !== undefined &&
+    (typeof rawParserVersion !== 'number' || !Number.isInteger(rawParserVersion))
+  ) {
+    return null;
+  }
   const days: Record<string, StoredDay> = {};
   for (const [date, rawDay] of Object.entries(value['days'])) {
     const day = parseStoredDay(date, rawDay);
@@ -200,11 +208,11 @@ function parseScheduleData(value: unknown): ScheduleData | null {
     if (record === null) return null;
     imports.push(record);
   }
-  return { days, imports };
+  return { days, imports, parserVersion: rawParserVersion ?? 1 };
 }
 
 function emptySchedule(): ScheduleData {
-  return { days: {}, imports: [] };
+  return { days: {}, imports: [], parserVersion: 1 };
 }
 
 function toIsoString(value: Date | string): string {
@@ -227,6 +235,7 @@ export class ScheduleStore {
 
   private days: Record<string, StoredDay>;
   private imports: ImportRecord[];
+  private parserVersion: number;
   private tempCounter = 0;
 
   constructor(dataDir?: string) {
@@ -241,6 +250,7 @@ export class ScheduleStore {
     const loaded = this.load();
     this.days = loaded.days;
     this.imports = loaded.imports;
+    this.parserVersion = loaded.parserVersion;
   }
 
   private load(): ScheduleData {
@@ -295,9 +305,17 @@ export class ScheduleStore {
       .map((date) => clone(this.days[date]));
   }
 
-  /** The full imported schedule (days keyed by date, plus import records) — for tests and admin views. */
+  /** The full imported schedule (days keyed by date, import records and parser version) — for tests and admin views. */
   getFullSchedule(): ScheduleData {
-    return { days: sortedDays(clone(this.days)), imports: clone(this.imports) };
+    return {
+      days: sortedDays(clone(this.days)),
+      imports: clone(this.imports),
+      parserVersion: this.parserVersion,
+    };
+  }
+
+  getParserVersion(): number {
+    return this.parserVersion;
   }
 
   /** Past imports, newest first. */
@@ -337,10 +355,34 @@ export class ScheduleStore {
     };
     const nextDays = sortedDays({ ...this.days, ...Object.fromEntries(importedDays) });
     const nextImports = [...this.imports, record];
-    await this.save({ days: nextDays, imports: nextImports });
+    await this.save({
+      days: nextDays,
+      imports: nextImports,
+      parserVersion: this.parserVersion,
+    });
     this.days = nextDays;
     this.imports = nextImports;
     return { ...record };
+  }
+
+  /**
+   * Replace the given days, keep all other days and import records, and set
+   * the parser version in a single atomic save.
+   */
+  async replaceDays(days: ParsedDay[], parserVersion: number): Promise<void> {
+    if (!Number.isInteger(parserVersion)) {
+      throw new Error(`Invalid parser version: ${String(parserVersion)}`);
+    }
+    const replacement = new Map<string, StoredDay>();
+    for (const day of days) {
+      replacement.set(day.date, toStoredDay(day));
+    }
+    const nextDays = sortedDays({ ...this.days, ...Object.fromEntries(replacement) });
+    const nextImports = clone(this.imports);
+    await this.save({ days: nextDays, imports: nextImports, parserVersion });
+    this.days = nextDays;
+    this.imports = nextImports;
+    this.parserVersion = parserVersion;
   }
 
   private async save(data: ScheduleData): Promise<void> {
