@@ -23,9 +23,6 @@ for (const record of result.imported) {
 for (const duplicate of result.duplicates) {
   console.log(`seed: duplicate ${duplicate.fileName} of ${duplicate.duplicateOf}`);
 }
-for (const failure of result.failures) {
-  console.error(`seed: failed ${failure.fileName}: ${failure.error}`);
-}
 
 if (result.failures.length > 0) {
   process.exitCode = 1;

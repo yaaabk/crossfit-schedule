@@ -126,8 +126,7 @@ describe('schedule PDF parser golden tests', () => {
     expect(hyCross.sections.metcon).toEqual([
       'A. 00:00-06:00',
       '- 15 Cal Ski',
-      '- 20 DB in Neck Alternating',
-      'Lunges',
+      '- 20 DB in Neck Alternating Lunges',
       '06:00-08:00 Rest',
       'B. 08:00-14:00',
       '- 20 Cal Bike',
@@ -188,5 +187,91 @@ describe('schedule PDF parser golden tests', () => {
       strength: [],
       metcon: [],
     });
+  }, 30_000);
+
+  test('joins wrapped bullets and hyphenated words into one line', async () => {
+    const schedule = await parseSample('Bull 202605.pdf');
+    const day = dayFor(schedule, '2026-07-06');
+    const crossFit = day.lessons[0];
+
+    expect(crossFit.sections.warmingUp).toEqual([
+      'Mobility:',
+      '- Alternating Scorpion Stretches',
+      'Warming-up:',
+      '3 Rounds Of:',
+      '- 15 Barbell Goodmorning',
+      '- 15 Barbell Back Squats',
+      '- 15 Slow Pushups',
+    ]);
+    expect(crossFit.sections.strength).toEqual([
+      'Max Effort Lower',
+      'A. 3rm Zercher Goodmorning',
+      'B. 3x – 12/12 DB Bulgarian Split Squat',
+    ]);
+
+    const march4 = dayFor(await parseSample('Bull 202602.pdf'), '2026-03-04');
+    expect(march4.lessons[1].sections.metcon).toContain('- 4 Alternating KB Turkish Sit-ups');
+
+    const july15 = dayFor(schedule, '2026-07-15');
+    expect(july15.lessons[0].sections.metcon).toContain('- 100/80/60/40/20 Double-Unders');
+  }, 30_000);
+
+  test('joins paragraph and parenthetical wraps into one line', async () => {
+    const schedule = await parseSample('Bull 202602.pdf');
+    const april5 = dayFor(schedule, '2026-04-05');
+    expect(april5.lessons[0].sections.warmingUp).toEqual([
+      'Mobility:',
+      'Coach Own Mobility & Warm-up',
+      'Class Divided in 3 Groups that Compete Against Each Other',
+      '- Beginner (Total Below 100/80)',
+      '- Intermediate (Total Around 150/120)',
+      '- Rx (Total Above 200/150)',
+    ]);
+
+    const march4 = dayFor(schedule, '2026-03-04');
+    expect(march4.lessons[2].sections.metcon).toContain('A. 5x – 5 Banded Front Squat (55% + 25%)');
+    expect(march4.lessons[5].sections.strength).toContain(
+      'A. 5x – 3x Imro Complex (1 Squat Clean + 1 Back Squat + 1 Thruster)',
+    );
+
+    const march28 = dayFor(schedule, '2026-03-28');
+    expect(march28.lessons[0].sections.strength).toContain(
+      'U.S. Marine Capt. Warren A. Frank, 26, of Cincinnati, Ohio, died Nov. 25, 2008, ' +
+        'while supporting combat operations in Ninewa Province, Iraq.',
+    );
+    expect(march28.lessons[0].sections.metcon).toContain(
+      'TC: 36min – Goal is to get as far as possible',
+    );
+  }, 30_000);
+
+  test('keeps headings, time blocks, numbered items and separate exercise lines apart', async () => {
+    const schedule = await parseSample('Bull 202602.pdf');
+    const march7 = dayFor(schedule, '2026-03-07');
+
+    expect(march7.lessons[0].sections.warmingUp).toEqual([
+      'Mobility:',
+      '- Banded ER Stretch',
+      'Warming-up:',
+      '600m Run',
+      '1x Swimmers Challenge',
+      '40 Squats',
+      '20 Pushups',
+      '1x Swimmers Challenge',
+    ]);
+    expect(march7.lessons[1].sections.metcon).toEqual([
+      'MetCon',
+      '10min AMRAP',
+      '- 9 Thrusters',
+      '- 15 Ring Rows',
+      '02:00 Rest',
+      'Cash-Out: 400m Run',
+    ]);
+    expect(march7.lessons[0].sections.metcon.slice(0, 5)).toEqual([
+      'MetCon',
+      '30min EMOM – 2 Person At Each Station',
+      '1) Cal Ski',
+      '2) Cal Bike-Erg',
+      '3) Cal Row',
+    ]);
   }, 30_000);
 });
