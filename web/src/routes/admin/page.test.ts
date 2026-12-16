@@ -149,6 +149,42 @@ it('handles a dropped file the same way as choosing one', async () => {
   expect(((init.body as FormData).get('file') as File).name).toBe('Dropped schedule.pdf');
 });
 
+it('replaces a dropped file with the previously chosen file picked again', async () => {
+  const fetchMock = stubFetch();
+
+  render(Page);
+  await screen.findAllByTestId('import-entry');
+
+  const input = getFileInput();
+  const first = new File(['x'.repeat(100)], 'First.pdf', { type: 'application/pdf' });
+  const dropped = new File(['x'.repeat(200)], 'Dropped.pdf', { type: 'application/pdf' });
+
+  await chooseFile(first);
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('First.pdf');
+
+  const dropzone = screen.getByTestId('pdf-dropzone');
+  await fireEvent.drop(dropzone, { dataTransfer: { files: [dropped] } });
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('Dropped.pdf');
+  // The dropped file must not leave the native input holding the earlier pick.
+  expect(input.value).toBe('');
+
+  const clickSpy = vi.spyOn(input, 'click').mockImplementation(() => {});
+  await fireEvent.click(screen.getByRole('button', { name: /choose another file/i }));
+  expect(clickSpy).toHaveBeenCalledTimes(1);
+
+  await chooseFile(first);
+  expect(screen.getByTestId('selected-file-name')).toHaveTextContent('First.pdf');
+  expect(screen.getByTestId('selected-file-size')).toHaveTextContent('100 B');
+
+  await fireEvent.click(screen.getByRole('button', { name: /upload pdf/i }));
+  await screen.findByTestId('import-result');
+
+  const uploads = uploadCalls(fetchMock);
+  expect(uploads).toHaveLength(1);
+  const [, init] = uploads[0] as unknown as [string, RequestInit];
+  expect(((init.body as FormData).get('file') as File).name).toBe('First.pdf');
+});
+
 it('replaces a chosen file, removes it, and asks for a PDF when removed before submit', async () => {
   const fetchMock = stubFetch();
 

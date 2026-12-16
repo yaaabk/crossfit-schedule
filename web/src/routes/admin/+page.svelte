@@ -64,6 +64,11 @@
     const dropped = event.dataTransfer?.files?.[0] ?? null;
     if (dropped !== null) {
       file = dropped;
+      // Clear the native input so picking the same file again still fires
+      // `change` after a drop has replaced the chosen file.
+      if (fileInput !== null) {
+        fileInput.value = '';
+      }
     }
   }
 
@@ -181,7 +186,7 @@
               class="mt-3 flex flex-col gap-3 rounded-xl border border-charcoal/15 bg-concrete/40 p-4 sm:flex-row sm:items-center sm:justify-between"
             >
               <div class="min-w-0">
-                <p class="text-xs font-bold uppercase tracking-[0.16em] text-charcoal/60">
+                <p class="text-xs font-bold uppercase tracking-[0.16em] text-charcoal/70">
                   Selected file
                 </p>
                 <p data-testid="selected-file-name" class="mt-1 break-all font-black tracking-wide">
@@ -308,7 +313,7 @@
               <p class="mt-1 text-sm font-bold text-charcoal/70">
                 {record.dayCount} days · {record.lessonCount} lessons
               </p>
-              <p class="mt-1 text-sm text-charcoal/60">
+              <p class="mt-1 text-sm text-charcoal/70">
                 Imported at <time datetime={record.importedAt}>{record.importedAt}</time>
               </p>
             </li>
