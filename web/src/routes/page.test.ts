@@ -28,10 +28,36 @@ function mondayOfWeek(date: string): string {
   return formatDate(time - offset * DAY_MS);
 }
 
-function currentMonday(): string {
+function currentLocalDate(): string {
   const now = new Date();
-  const local = `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  return mondayOfWeek(local);
+  return `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function currentMonday(): string {
+  return mondayOfWeek(currentLocalDate());
+}
+
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'scrollIntoView',
+);
+
+function stubScrollIntoView() {
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: scrollIntoView,
+  });
+  return scrollIntoView;
+}
+
+function restoreScrollIntoView() {
+  if (originalScrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScrollIntoView);
+  } else {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  }
 }
 
 function makeLesson(name: string, sections: Partial<ScheduleLesson['sections']>): ScheduleLesson {
@@ -113,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreScrollIntoView();
   vi.unstubAllGlobals();
   setUrl('/');
 });
@@ -164,6 +191,87 @@ it('shows the current week on first open', async () => {
     expect(daySection(expected)).toBeInTheDocument();
   });
   expect(fetchedWeeks(fetchMock)).toContain(expected);
+});
+
+it('marks today and scrolls today into view when the current week loads', async () => {
+  const scrollIntoView = stubScrollIntoView();
+  stubWeekFetch();
+
+  render(Page);
+
+  const today = currentLocalDate();
+  await waitFor(() => {
+    expect(daySection(today)).toBeInTheDocument();
+  });
+
+  const todayCard = daySection(today);
+  expect(todayCard).toHaveAttribute('aria-current', 'date');
+  expect(within(todayCard).getByText('Today')).toBeInTheDocument();
+  for (const day of screen.getAllByTestId('calendar-day')) {
+    if (day === todayCard) continue;
+    expect(day).not.toHaveAttribute('aria-current');
+    expect(within(day).queryByText('Today')).not.toBeInTheDocument();
+  }
+
+  await waitFor(() => {
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+  expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+});
+
+it('scrolls to today again when the Today control is pressed', async () => {
+  const scrollIntoView = stubScrollIntoView();
+  stubWeekFetch();
+
+  render(Page);
+
+  const today = currentLocalDate();
+  await waitFor(() => {
+    expect(daySection(today)).toBeInTheDocument();
+  });
+  await waitFor(() => {
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+  await waitFor(() => {
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('does not scroll when the displayed week does not contain today', async () => {
+  const otherWeek = addDays(currentMonday(), 14);
+  setUrl(`/?week=${otherWeek}`);
+  const scrollIntoView = stubScrollIntoView();
+  stubWeekFetch();
+
+  render(Page);
+
+  await waitFor(() => {
+    expect(daySection(otherWeek)).toBeInTheDocument();
+  });
+  expect(screen.queryByTestId('today-marker')).not.toBeInTheDocument();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+});
+
+it('uses an instant scroll for reduced-motion users', async () => {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockReturnValue({
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  );
+  const scrollIntoView = stubScrollIntoView();
+  stubWeekFetch();
+
+  render(Page);
+
+  await waitFor(() => {
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' });
+  });
 });
 
 it('week controls and Today change the requested week', async () => {
