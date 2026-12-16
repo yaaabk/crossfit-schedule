@@ -94,6 +94,134 @@ async function startServer(dataDir: string) {
   };
 }
 
+function hasLink(html: string, rel: string, href: string): boolean {
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const relValue = /\brel=["']([^"']+)["']/i.exec(tag)?.[1] ?? '';
+    const hrefValue = /\bhref=["']([^"']+)["']/i.exec(tag)?.[1] ?? '';
+    if (relValue.split(/\s+/).includes(rel) && hrefValue === href) return true;
+  }
+  return false;
+}
+
+function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length < 24 || signature.some((value, index) => bytes[index] !== value)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+interface ManifestIcon {
+  src?: unknown;
+  sizes?: unknown;
+  type?: unknown;
+  purpose?: unknown;
+}
+
+async function checkInstallAssets(baseUrl: string, html: string): Promise<void> {
+  const manifestResponse = await fetch(`${baseUrl}/manifest.webmanifest`);
+  if (!manifestResponse.ok) {
+    throw new Error(`/manifest.webmanifest returned HTTP ${manifestResponse.status}`);
+  }
+  const manifestType = manifestResponse.headers.get('content-type') ?? '';
+  if (!manifestType.includes('application/manifest+json')) {
+    throw new Error(
+      `/manifest.webmanifest returned content-type ${manifestType || '(none)'}, expected application/manifest+json`,
+    );
+  }
+  const manifest = (await manifestResponse.json()) as Record<string, unknown>;
+  const expected: Record<string, unknown> = {
+    name: 'CrossFit Schedule',
+    short_name: 'CrossFit',
+    start_url: '/',
+    scope: '/',
+    display: 'standalone',
+    theme_color: '#1f2328',
+    background_color: '#e7e4dd',
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    if (manifest[key] !== value) {
+      throw new Error(
+        `/manifest.webmanifest ${key} is ${JSON.stringify(manifest[key])}, expected ${JSON.stringify(value)}`,
+      );
+    }
+  }
+  if (!Array.isArray(manifest.icons)) {
+    throw new Error('/manifest.webmanifest has no icons array');
+  }
+  const icons = manifest.icons as ManifestIcon[];
+  const requiredIcons = [
+    { src: '/icons/icon-192.png', sizes: '192x192', purpose: 'any' },
+    { src: '/icons/icon-512.png', sizes: '512x512', purpose: 'any' },
+    { src: '/icons/icon-maskable-512.png', sizes: '512x512', purpose: 'maskable' },
+  ];
+  for (const required of requiredIcons) {
+    const found = icons.find((icon) => icon.src === required.src);
+    if (!found) {
+      throw new Error(`/manifest.webmanifest is missing icon ${required.src}`);
+    }
+    if (found.sizes !== required.sizes) {
+      throw new Error(
+        `/manifest.webmanifest icon ${required.src} has sizes ${JSON.stringify(found.sizes)}, expected ${required.sizes}`,
+      );
+    }
+    if (found.type !== 'image/png') {
+      throw new Error(
+        `/manifest.webmanifest icon ${required.src} has type ${JSON.stringify(found.type)}, expected image/png`,
+      );
+    }
+    if (found.purpose !== required.purpose) {
+      throw new Error(
+        `/manifest.webmanifest icon ${required.src} has purpose ${JSON.stringify(found.purpose)}, expected ${required.purpose}`,
+      );
+    }
+  }
+
+  async function checkPng(path: string, expectedSize?: string): Promise<void> {
+    const response = await fetch(`${baseUrl}${path}`);
+    if (!response.ok) {
+      throw new Error(`${path} returned HTTP ${response.status}`);
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.startsWith('image/png')) {
+      throw new Error(
+        `${path} returned content-type ${contentType || '(none)'}, expected image/png`,
+      );
+    }
+    const size = pngSize(new Uint8Array(await response.arrayBuffer()));
+    if (size === null) {
+      throw new Error(`${path} is not a valid PNG`);
+    }
+    const [width, height] = [size.width, size.height];
+    if (expectedSize !== undefined) {
+      const [expectedWidth, expectedHeight] = expectedSize.split('x').map(Number);
+      if (width !== expectedWidth || height !== expectedHeight) {
+        throw new Error(`${path} is ${width}x${height}, expected ${expectedSize}`);
+      }
+    }
+  }
+
+  for (const icon of icons) {
+    if (typeof icon.src !== 'string') {
+      throw new Error(`/manifest.webmanifest icon has invalid src ${JSON.stringify(icon.src)}`);
+    }
+    await checkPng(icon.src, typeof icon.sizes === 'string' ? icon.sizes : undefined);
+  }
+  await checkPng('/icons/apple-touch-icon.png', '180x180');
+
+  if (!hasLink(html, 'manifest', '/manifest.webmanifest')) {
+    throw new Error('/ does not link the web manifest');
+  }
+  if (!hasLink(html, 'apple-touch-icon', '/icons/apple-touch-icon.png')) {
+    throw new Error('/ does not link the Apple touch icon');
+  }
+  if (!hasLink(html, 'icon', '/favicon.svg')) {
+    throw new Error('/ does not link the favicon');
+  }
+  if (!/<meta\b[^>]*\bname=["']theme-color["'][^>]*\bcontent=["']#1f2328["']/i.test(html)) {
+    throw new Error('/ does not set the theme colour');
+  }
+}
+
 async function checkBasics(baseUrl: string, child: { exitCode: number | null }): Promise<void> {
   const health = await waitForHealth(baseUrl, () => child.exitCode);
   const healthBody = (await health.json()) as { status?: unknown };
@@ -122,6 +250,7 @@ async function checkBasics(baseUrl: string, child: { exitCode: number | null }):
   if (!html.toLowerCase().includes('<!doctype html')) {
     throw new Error('/ did not return the SPA shell');
   }
+  await checkInstallAssets(baseUrl, html);
 }
 
 async function checkSeededData(baseUrl: string, phase: string): Promise<void> {
@@ -178,7 +307,7 @@ async function main(): Promise<void> {
     }
 
     console.log(
-      `smoke: /health, /api/hello, /, seeded week and four imports answered before and after restart on ${first.baseUrl}`,
+      `smoke: /health, /api/hello, /, install assets, seeded week and four imports answered before and after restart on ${first.baseUrl}`,
     );
   } catch (error) {
     failure = error;
