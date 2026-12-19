@@ -37,7 +37,7 @@ function parsedDay(date: string, names: string[]): ParsedDay {
 }
 
 describe('reference schedule seed', () => {
-  test('imports the four unique PDFs, stores 175 days at parser version 2 and keeps import history', async () => {
+  test('imports the five unique PDFs, stores 217 days at parser version 3 and keeps import history', async () => {
     const dataDir = await tempDir('crossfit-schedule-seed-');
     const store = new ScheduleStore(dataDir);
     const now = new Date('2026-01-01T10:00:00.000Z');
@@ -81,21 +81,27 @@ describe('reference schedule seed', () => {
         lastDate: '2026-11-08',
         dayCount: 42,
       },
+      {
+        fileName: 'Bull_202701.pdf',
+        firstDate: '2026-12-21',
+        lastDate: '2027-01-31',
+        dayCount: 42,
+      },
     ]);
 
     const schedule = store.getFullSchedule();
-    expect(schedule.parserVersion).toBe(2);
-    expect(Object.keys(schedule.days)).toHaveLength(175);
-    expect(store.getDays()).toHaveLength(175);
-    expect(schedule.imports).toHaveLength(4);
+    expect(schedule.parserVersion).toBe(3);
+    expect(Object.keys(schedule.days)).toHaveLength(217);
+    expect(store.getDays()).toHaveLength(217);
+    expect(schedule.imports).toHaveLength(5);
     for (const record of result.imported) {
       expect(record.importedAt).toBe('2026-01-01T10:00:00.000Z');
       expect(schedule.imports).toContainEqual(record);
     }
-    expect(new ScheduleStore(dataDir).getParserVersion()).toBe(2);
+    expect(new ScheduleStore(dataDir).getParserVersion()).toBe(3);
   }, 60_000);
 
-  test('a second seed run with version 2 skips and changes nothing', async () => {
+  test('a second seed run with version 3 skips and changes nothing', async () => {
     const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
     await seedReferenceSchedules(store, { now: new Date('2026-01-01T10:00:00.000Z') });
     const before = store.getFullSchedule();
@@ -106,11 +112,11 @@ describe('reference schedule seed', () => {
 
     expect(result).toEqual({ skipped: true, imported: [], duplicates: [], failures: [] });
     expect(store.getFullSchedule()).toEqual(before);
-    expect(store.getDays()).toHaveLength(175);
-    expect(store.listImports()).toHaveLength(4);
+    expect(store.getDays()).toHaveLength(217);
+    expect(store.listImports()).toHaveLength(5);
   }, 60_000);
 
-  test('refreshes old-version reference days while keeping admin-covered days and adding no import record', async () => {
+  test('refreshes a version 2 store, adds the new reference days and keeps admin-covered days', async () => {
     const store = new ScheduleStore(await tempDir('crossfit-schedule-seed-'));
     const now = new Date('2026-01-01T10:00:00.000Z');
     await store.mergeImport(
@@ -120,11 +126,17 @@ describe('reference schedule seed', () => {
     );
     await store.mergeImport(
       { days: [parsedDay('2026-07-15', ['Admin day'])], warnings: [] },
-      '202608.pdf',
+      'admin-override.pdf',
       now,
     );
+    const adminDays: ParsedDay[] = [];
+    for (let day = 1; day <= 20; day++) {
+      adminDays.push(parsedDay(`2026-12-${String(day).padStart(2, '0')}`, ['Admin day']));
+    }
+    await store.mergeImport({ days: adminDays, warnings: [] }, '202608.pdf', now);
+    await store.replaceDays([], 2);
     const importsBefore = store.getFullSchedule().imports;
-    expect(store.getParserVersion()).toBe(1);
+    expect(store.getParserVersion()).toBe(2);
 
     const result = await seedReferenceSchedules(store, {
       referenceDir,
@@ -139,10 +151,10 @@ describe('reference schedule seed', () => {
     ]);
 
     const schedule = store.getFullSchedule();
-    expect(schedule.parserVersion).toBe(2);
-    expect(store.getParserVersion()).toBe(2);
+    expect(schedule.parserVersion).toBe(3);
+    expect(store.getParserVersion()).toBe(3);
     expect(schedule.imports).toEqual(importsBefore);
-    expect(Object.keys(schedule.days)).toHaveLength(175);
+    expect(Object.keys(schedule.days)).toHaveLength(237);
     expect(store.getDay('2026-07-06')?.lessons.map((lesson) => lesson.name)).toEqual([
       'CrossFit',
       'CrossFit 101',
@@ -153,6 +165,19 @@ describe('reference schedule seed', () => {
       '- 20 DB in Neck Alternating Lunges',
     );
     expect(store.getDay('2026-07-15')?.lessons.map((lesson) => lesson.name)).toEqual(['Admin day']);
+    for (const date of ['2026-12-01', '2026-12-20']) {
+      expect(store.getDay(date)?.lessons.map((lesson) => lesson.name)).toEqual(['Admin day']);
+    }
+    expect(store.getDay('2026-12-21')?.lessons.map((lesson) => lesson.name)).toEqual([
+      'CrossFit',
+      'CrossFit 101',
+      'Boxing Class',
+      'HyCross',
+    ]);
+    expect(store.getDay('2027-01-31')?.lessons.map((lesson) => lesson.name)).toEqual([
+      'Strongman',
+      'Strongman101',
+    ]);
   }, 60_000);
 
   test('a broken reference PDF during refresh leaves stored days, imports and parser version unchanged', async () => {
@@ -214,7 +239,7 @@ describe('reference schedule seed', () => {
       expect(errorSpy).toHaveBeenCalled();
 
       const schedule = store.getFullSchedule();
-      expect(schedule.parserVersion).toBe(2);
+      expect(schedule.parserVersion).toBe(3);
       expect(Object.keys(schedule.days)).toHaveLength(42);
       expect(schedule.imports.map((record) => record.fileName)).toEqual(['Bull 202605.pdf']);
     } finally {

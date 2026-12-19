@@ -3,14 +3,15 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { parseSchedulePdf, type ParsedDay, type ParsedSchedule } from './schedule-parser';
 
-// Golden tests over the real sample PDFs in docs/reference/. The fifth
-// file, Bull202605.pdf, is a byte-identical copy of Bull 202605.pdf and is
-// skipped, as the Plan records.
+// Golden tests over the real sample PDFs in docs/reference/. Bull202605.pdf
+// is a byte-identical copy of Bull 202605.pdf and is skipped, as the Plan
+// records.
 const SAMPLES = [
   { file: 'Bull 202602.pdf', dayCount: 49, firstDate: '2026-02-23', lastDate: '2026-04-12' },
   { file: 'Bull 202604.pdf', dayCount: 42, firstDate: '2026-05-25', lastDate: '2026-07-05' },
   { file: 'Bull 202605.pdf', dayCount: 42, firstDate: '2026-07-06', lastDate: '2026-08-16' },
   { file: 'Bull 202607.pdf', dayCount: 42, firstDate: '2026-09-28', lastDate: '2026-11-08' },
+  { file: 'Bull_202701.pdf', dayCount: 42, firstDate: '2026-12-21', lastDate: '2027-01-31' },
 ] as const;
 
 const referenceDir = join(import.meta.dir, '..', '..', 'docs', 'reference');
@@ -61,14 +62,14 @@ function dayFor(schedule: ParsedSchedule, date: string): ParsedDay {
 describe('schedule PDF parser golden tests', () => {
   for (const sample of SAMPLES) {
     describe(sample.file, () => {
-      test('parses the exact day count and the 2026 first and last dates', async () => {
+      test('parses the exact day count and the golden first and last dates', async () => {
         const schedule = await parseSample(sample.file);
 
         expect(schedule.days).toHaveLength(sample.dayCount);
         expect(schedule.days[0].date).toBe(sample.firstDate);
         expect(schedule.days[schedule.days.length - 1].date).toBe(sample.lastDate);
         for (const day of schedule.days) {
-          expect(day.date.startsWith('2026-')).toBe(true);
+          expect(day.date >= sample.firstDate && day.date <= sample.lastDate).toBe(true);
         }
       }, 30_000);
 
@@ -156,6 +157,17 @@ describe('schedule PDF parser golden tests', () => {
 
     expect(dayFor(schedule, '2026-09-28').weekday).toBe('Maandag');
     expect(dayFor(schedule, '2026-09-30').weekday).toBe('Woensdag');
+  }, 30_000);
+
+  test('parses short Dutch month names including Dec and lowercase jan across the year change', async () => {
+    const schedule = await parseSample('Bull_202701.pdf');
+
+    expect(dayFor(schedule, '2026-12-21').weekday).toBe('Maandag');
+    expect(dayFor(schedule, '2026-12-31').weekday).toBe('Donderdag');
+    expect(dayFor(schedule, '2027-01-07').weekday).toBe('Donderdag');
+    expect(dayFor(schedule, '2027-01-17').weekday).toBe('Zondag');
+    expect(dayFor(schedule, '2027-01-31').weekday).toBe('Zondag');
+    expect(schedule.days.reduce((total, day) => total + day.lessons.length, 0)).toBe(123);
   }, 30_000);
 
   test('preserves a holiday note on its day with lessons still parsed below it', async () => {

@@ -52,12 +52,20 @@ async function makeAppWithStoredDay(): Promise<{
   return made;
 }
 
-const samplePdfPath = join(import.meta.dir, '..', '..', 'docs', 'reference', 'Bull 202605.pdf');
+const referenceDir = join(import.meta.dir, '..', '..', 'docs', 'reference');
+const samplePdfPath = join(referenceDir, 'Bull 202605.pdf');
+const januaryPdfPath = join(referenceDir, 'Bull_202701.pdf');
 let sampleBytesPromise: Promise<Uint8Array> | undefined;
+let januaryBytesPromise: Promise<Uint8Array> | undefined;
 
 function samplePdfBytes(): Promise<Uint8Array> {
   sampleBytesPromise ??= readFile(samplePdfPath).then((bytes) => new Uint8Array(bytes));
   return sampleBytesPromise;
+}
+
+function januaryPdfBytes(): Promise<Uint8Array> {
+  januaryBytesPromise ??= readFile(januaryPdfPath).then((bytes) => new Uint8Array(bytes));
+  return januaryBytesPromise;
 }
 
 async function uploadFile(api: ReturnType<typeof createApp>, file: File): Promise<Response> {
@@ -271,6 +279,44 @@ describe('PDF import API', () => {
     expect(Number.isNaN(Date.parse(String(importsBody.imports[0].importedAt)))).toBe(false);
   }, 30_000);
 
+  test('imports Bull_202701.pdf with short Dutch month names and reads its week back', async () => {
+    const { api } = await makeApp();
+    const bytes = await januaryPdfBytes();
+
+    const response = await uploadFile(
+      api,
+      new File([bytes], 'Bull_202701.pdf', { type: 'application/pdf' }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      fileName: 'Bull_202701.pdf',
+      dayCount: 42,
+      lessonCount: 123,
+      firstDate: '2026-12-21',
+      lastDate: '2027-01-31',
+      warnings: [],
+    });
+
+    const weekResponse = await api.request('/api/schedule/week?week=2026-12-21');
+    expect(weekResponse.status).toBe(200);
+    const week = (await weekResponse.json()) as ScheduleWeek;
+    expect(week.weekStart).toBe('2026-12-21');
+    expect(week.days).toHaveLength(7);
+    expect(week.days[0].date).toBe('2026-12-21');
+    expect(week.days[0].lessons.map((lesson) => lesson.name)).toEqual([
+      'CrossFit',
+      'CrossFit 101',
+      'Boxing Class',
+      'HyCross',
+    ]);
+    expect(week.days[6].date).toBe('2026-12-27');
+    expect(week.days[6].lessons.map((lesson) => lesson.name)).toEqual([
+      'Olympic Lifting',
+      'Olympic Lifting 101',
+    ]);
+  }, 30_000);
+
   test('a second import replaces overlapping dates while keeping other dates', async () => {
     const { api, store } = await makeApp();
     const bytes = await samplePdfBytes();
@@ -410,16 +456,22 @@ describe('PDF import API', () => {
 });
 
 describe('seeded schedule API', () => {
-  test('serves lessons from every seeded range, an empty gap week and four imports', async () => {
+  test('serves lessons from every seeded range, an empty gap week and five imports', async () => {
     const store = new ScheduleStore(await tempDataDir());
     const seed = await seedReferenceSchedules(store, {
       now: new Date('2026-01-01T10:00:00.000Z'),
     });
     expect(seed.failures).toEqual([]);
-    expect(seed.imported).toHaveLength(4);
+    expect(seed.imported).toHaveLength(5);
     const api = createApp(store);
 
-    for (const weekStart of ['2026-02-23', '2026-05-25', '2026-07-06', '2026-09-28']) {
+    for (const weekStart of [
+      '2026-02-23',
+      '2026-05-25',
+      '2026-07-06',
+      '2026-09-28',
+      '2026-12-21',
+    ]) {
       const response = await api.request(`/api/schedule/week?week=${weekStart}`);
       expect(response.status).toBe(200);
       const week = (await response.json()) as ScheduleWeek;
@@ -443,6 +495,7 @@ describe('seeded schedule API', () => {
       imports: Array<{ fileName: string; importedAt: string }>;
     };
     expect(importsBody.imports.map((entry) => entry.fileName)).toEqual([
+      'Bull_202701.pdf',
       'Bull 202607.pdf',
       'Bull 202605.pdf',
       'Bull 202604.pdf',
