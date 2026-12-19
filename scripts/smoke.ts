@@ -327,6 +327,19 @@ async function checkSeededData(baseUrl: string, phase: string): Promise<void> {
     );
   }
 
+  const newWeek = await fetch(`${baseUrl}/api/schedule/week?week=2026-12-21`);
+  if (!newWeek.ok) {
+    throw new Error(`/api/schedule/week?week=2026-12-21 returned HTTP ${newWeek.status} ${phase}`);
+  }
+  const newWeekBody = await newWeek.text();
+  for (const expected of ['"weekStart":"2026-12-21"', '2026-12-27', 'CrossFit 101', 'HyCross']) {
+    if (!newWeekBody.includes(expected)) {
+      throw new Error(
+        `/api/schedule/week?week=2026-12-21 did not contain "${expected}" ${phase}: ${newWeekBody}`,
+      );
+    }
+  }
+
   const imports = await fetch(`${baseUrl}/api/admin/imports`);
   if (!imports.ok) {
     throw new Error(`/api/admin/imports returned HTTP ${imports.status} ${phase}`);
@@ -335,9 +348,9 @@ async function checkSeededData(baseUrl: string, phase: string): Promise<void> {
   if (!Array.isArray(importsBody.imports)) {
     throw new Error(`/api/admin/imports returned ${JSON.stringify(importsBody)} ${phase}`);
   }
-  if (importsBody.imports.length !== 4) {
+  if (importsBody.imports.length !== 5) {
     throw new Error(
-      `/api/admin/imports had ${importsBody.imports.length} entries ${phase}, expected 4`,
+      `/api/admin/imports had ${importsBody.imports.length} entries ${phase}, expected 5`,
     );
   }
 }
@@ -367,7 +380,7 @@ async function main(): Promise<void> {
     }
 
     console.log(
-      `smoke: /health, /api/hello, /, /admin, cache headers, install assets, hashed assets, seeded week with a joined line and four imports answered before and after restart on ${first.baseUrl}`,
+      `smoke: /health, /api/hello, /, /admin, cache headers, install assets, hashed assets, seeded weeks with a joined line and five imports answered before and after restart on ${first.baseUrl}`,
     );
   } catch (error) {
     failure = error;

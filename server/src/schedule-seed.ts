@@ -62,7 +62,7 @@ interface ReferenceDocument {
  * Seed or refresh a schedule store from the reference PDFs.
  *
  * A fresh store imports each unique PDF in name order and writes parser
- * version 2, keeping import history. A store with days at an older parser
+ * version 3, keeping import history. A store with days at an older parser
  * version parses every unique reference PDF first, then replaces only
  * reference dates not covered by a non-reference import in one atomic write,
  * without adding import records. Any failure during refresh leaves stored
